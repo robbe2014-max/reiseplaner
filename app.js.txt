@@ -1,0 +1,1267 @@
+/* ==========================================================================
+   Reiseplaner – App-Logik
+   Alle Daten liegen ausschließlich im localStorage dieses Browsers.
+
+   Diese Datei erfüllt zwei Aufgaben:
+   1. Als Service Worker (ohne window) hält sie die App offline verfügbar.
+   2. Auf der Seite ist sie die eigentliche App.
+   ========================================================================== */
+'use strict';
+
+if (typeof window === 'undefined') {
+  /* ------------------------------------------------------------------------
+     Teil 1: Service Worker. Lädt immer zuerst die neueste Version aus dem
+     Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
+     Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
+     ------------------------------------------------------------------------ */
+  const CACHE = 'reiseplaner-v1';
+  const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
+
+  self.addEventListener('install', (event) => {
+    event.waitUntil(
+      caches.open(CACHE)
+        .then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+        .then(() => self.skipWaiting())
+    );
+  });
+
+  self.addEventListener('activate', (event) => {
+    event.waitUntil(
+      caches.keys()
+        .then((keys) => Promise.all(keys
+          .filter((k) => k.startsWith('reiseplaner-') && k !== CACHE)
+          .map((k) => caches.delete(k))))
+        .then(() => self.clients.claim())
+    );
+  });
+
+  self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
+
+    const fromNetwork = fetch(req.url, { cache: 'no-cache' }).then(async (res) => {
+      if (res.ok) {
+        const cache = await caches.open(CACHE);
+        await cache.put(req.url, res.clone());
+      }
+      return res;
+    });
+    const fromCache = () => caches.match(req.url, { ignoreSearch: true, cacheName: CACHE });
+    const slow = new Promise((resolve) => setTimeout(resolve, 4000)).then(fromCache);
+
+    event.waitUntil(fromNetwork.catch(() => {}));
+    event.respondWith(
+      Promise.race([fromNetwork, slow.then((hit) => hit || fromNetwork)])
+        .catch(async () => (await fromCache()) || Response.error())
+    );
+  });
+} else {
+  /* ------------------------------------------------------------------------
+     Teil 2: Die App
+     ------------------------------------------------------------------------ */
+  (() => {
+    const STORE_KEY = 'reiseplaner.data';
+    const THEME_KEY = 'reiseplaner.theme';
+    const DATA_VERSION = 1;
+    const MAX_DAYS = 366;
+
+    /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
+    const ICONS = {
+      'plane': '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2"/>',
+      'bed-double': '<path d="M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8"/><path d="M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/><path d="M12 4v6"/><path d="M2 18h20"/>',
+      'train-front': '<path d="M8 3.1V7a4 4 0 0 0 8 0V3.1"/><path d="m9 15-1-1"/><path d="m15 15 1-1"/><path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z"/><path d="m8 19-2 3"/><path d="m16 19 2 3"/>',
+      'car': '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+      'ticket': '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/>',
+      'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+      'calendar-days': '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/>',
+      'luggage': '<path d="M6 20a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2"/><path d="M8 18V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v14"/><path d="M10 20h4"/><circle cx="16" cy="20" r="2"/><circle cx="8" cy="20" r="2"/>',
+      'wallet': '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+      'compass': '<circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/>',
+      'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      'moon': '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>',
+      'plus': '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      'trash-2': '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+      'pencil': '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+      'share-2': '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>',
+      'download': '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
+      'upload': '<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+      'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+      'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      'check': '<path d="M20 6 9 17l-5-5"/>',
+      'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+      'circle-alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>'
+    };
+
+    const COLORS = { petrol: 'Petrol', koralle: 'Koralle', indigo: 'Indigo', moos: 'Moosgrün', pflaume: 'Pflaume', ocker: 'Ocker' };
+
+    const TABS = [
+      { id: 'uebersicht', label: 'Übersicht', icon: 'compass' },
+      { id: 'tagesplan', label: 'Tagesplan', icon: 'calendar-days' },
+      { id: 'packliste', label: 'Packliste', icon: 'luggage' },
+      { id: 'budget', label: 'Budget', icon: 'wallet' }
+    ];
+
+    const BOOKING_TYPES = {
+      flight: { label: 'Flug', icon: 'plane', route: true, start: 'Abflug (Ortszeit)', end: 'Ankunft (Ortszeit)', address: 'Abflughafen / Terminal', hint: 'z. B. LH 716' },
+      stay: { label: 'Unterkunft', icon: 'bed-double', route: false, start: 'Check-in', end: 'Check-out', address: 'Adresse', hint: 'z. B. Hotel am Park' },
+      train: { label: 'Zug / Bus', icon: 'train-front', route: true, start: 'Abfahrt', end: 'Ankunft', address: 'Abfahrtsort', hint: 'z. B. ICE 123' },
+      car: { label: 'Mietwagen', icon: 'car', route: false, start: 'Abholung', end: 'Rückgabe', address: 'Abholstation', hint: 'z. B. Kleinwagen' },
+      other: { label: 'Sonstiges', icon: 'ticket', route: false, start: 'Beginn', end: 'Ende', address: 'Adresse', hint: 'z. B. Museumsticket' }
+    };
+
+    const EXPENSE_CATS = ['Unterkunft', 'Transport', 'Essen & Trinken', 'Aktivitäten', 'Einkäufe', 'Sonstiges'];
+
+    const CURRENCIES = ['EUR', 'CHF', 'USD', 'GBP', 'AED', 'ARS', 'AUD', 'BGN', 'BRL', 'CAD', 'CLP', 'CNY', 'COP', 'CRC', 'CZK', 'DKK', 'EGP', 'GEL', 'HKD', 'HUF', 'IDR', 'ILS', 'INR', 'ISK', 'JPY', 'KES', 'KRW', 'LKR', 'MAD', 'MXN', 'MYR', 'NAD', 'NOK', 'NPR', 'NZD', 'PEN', 'PHP', 'PLN', 'RON', 'RSD', 'SEK', 'SGD', 'THB', 'TND', 'TRY', 'TWD', 'TZS', 'VND', 'ZAR'];
+
+    /* Vorschläge für Zeitzone und Währung, sobald ein Reiseziel eingetippt wird */
+    const PLACES = [
+      [/japan|tokio|tokyo|kyoto|osaka/, 'Asia/Tokyo', 'JPY'],
+      [/thailand|bangkok|phuket|chiang mai/, 'Asia/Bangkok', 'THB'],
+      [/vietnam|hanoi|saigon/, 'Asia/Ho_Chi_Minh', 'VND'],
+      [/\bbali\b|lombok/, 'Asia/Makassar', 'IDR'],
+      [/indonesien|jakarta/, 'Asia/Jakarta', 'IDR'],
+      [/singapur|singapore/, 'Asia/Singapore', 'SGD'],
+      [/malaysia|kuala lumpur/, 'Asia/Kuala_Lumpur', 'MYR'],
+      [/s(ü|ue)dkorea|seoul/, 'Asia/Seoul', 'KRW'],
+      [/hongkong|hong kong/, 'Asia/Hong_Kong', 'HKD'],
+      [/china|peking|shanghai/, 'Asia/Shanghai', 'CNY'],
+      [/indien|delhi|mumbai|\bgoa\b/, 'Asia/Kolkata', 'INR'],
+      [/sri lanka|colombo/, 'Asia/Colombo', 'LKR'],
+      [/dubai|abu dhabi|emirate/, 'Asia/Dubai', 'AED'],
+      [/t(ü|ue)rkei|istanbul|antalya/, 'Europe/Istanbul', 'TRY'],
+      [/(ä|ae)gypten|kairo|hurghada/, 'Africa/Cairo', 'EGP'],
+      [/marokko|marrakesch/, 'Africa/Casablanca', 'MAD'],
+      [/s(ü|ue)dafrika|kapstadt/, 'Africa/Johannesburg', 'ZAR'],
+      [/new york|florida|miami|boston|washington/, 'America/New_York', 'USD'],
+      [/kalifornien|los angeles|san francisco|las vegas|seattle/, 'America/Los_Angeles', 'USD'],
+      [/chicago|texas|new orleans/, 'America/Chicago', 'USD'],
+      [/hawaii|honolulu/, 'Pacific/Honolulu', 'USD'],
+      [/toronto|montreal/, 'America/Toronto', 'CAD'],
+      [/vancouver/, 'America/Vancouver', 'CAD'],
+      [/canc(ú|u)n|tulum/, 'America/Cancun', 'MXN'],
+      [/mexiko/, 'America/Mexico_City', 'MXN'],
+      [/costa rica/, 'America/Costa_Rica', 'CRC'],
+      [/rio de janeiro|s(ã|a)o paulo/, 'America/Sao_Paulo', 'BRL'],
+      [/argentinien|buenos aires/, 'America/Argentina/Buenos_Aires', 'ARS'],
+      [/\bperu\b|\blima\b|cusco/, 'America/Lima', 'PEN'],
+      [/sydney|melbourne/, 'Australia/Sydney', 'AUD'],
+      [/neuseeland|auckland/, 'Pacific/Auckland', 'NZD'],
+      [/england|london|schottland|edinburgh/, 'Europe/London', 'GBP'],
+      [/irland|dublin/, 'Europe/Dublin', 'EUR'],
+      [/island|reykjav/, 'Atlantic/Reykjavik', 'ISK'],
+      [/teneriffa|gran canaria|fuerteventura|lanzarote|kanaren|la palma/, 'Atlantic/Canary', 'EUR'],
+      [/madeira|funchal/, 'Atlantic/Madeira', 'EUR'],
+      [/azoren/, 'Atlantic/Azores', 'EUR'],
+      [/portugal|lissabon|\bporto\b|algarve/, 'Europe/Lisbon', 'EUR'],
+      [/spanien|barcelona|madrid|mallorca|ibiza|andalusien|sevilla/, 'Europe/Madrid', 'EUR'],
+      [/frankreich|paris|provence|nizza/, 'Europe/Paris', 'EUR'],
+      [/italien|\brom\b|venedig|florenz|toskana|sizilien|sardinien|mailand/, 'Europe/Rome', 'EUR'],
+      [/griechenland|athen|kreta|rhodos|korfu|santorin/, 'Europe/Athens', 'EUR'],
+      [/kroatien|dubrovnik|istrien/, 'Europe/Zagreb', 'EUR'],
+      [/niederlande|holland|amsterdam/, 'Europe/Amsterdam', 'EUR'],
+      [/(ö|oe)sterreich|wien|salzburg|tirol/, 'Europe/Vienna', 'EUR'],
+      [/schweiz|z(ü|ue)rich|\bgenf\b/, 'Europe/Zurich', 'CHF'],
+      [/d(ä|ae)nemark|kopenhagen/, 'Europe/Copenhagen', 'DKK'],
+      [/schweden|stockholm/, 'Europe/Stockholm', 'SEK'],
+      [/norwegen|\boslo\b|lofoten/, 'Europe/Oslo', 'NOK'],
+      [/finnland|helsinki|lappland/, 'Europe/Helsinki', 'EUR'],
+      [/tschechien|\bprag\b/, 'Europe/Prague', 'CZK'],
+      [/polen|warschau|krakau|danzig/, 'Europe/Warsaw', 'PLN'],
+      [/ungarn|budapest/, 'Europe/Budapest', 'HUF'],
+      [/deutschland|berlin|hamburg|m(ü|ue)nchen|k(ö|oe)ln/, 'Europe/Berlin', 'EUR']
+    ];
+
+    const PACKING_TEMPLATE = [
+      ['Dokumente', ['Reisepass / Personalausweis', 'Kreditkarte', 'Krankenversicherungskarte', 'Buchungsbestätigungen']],
+      ['Kleidung', ['T-Shirts', 'Hosen', 'Unterwäsche', 'Socken', 'Jacke', 'Bequeme Schuhe']],
+      ['Hygiene', ['Zahnbürste', 'Zahnpasta', 'Deo', 'Shampoo', 'Medikamente']],
+      ['Technik', ['Handy-Ladekabel', 'Powerbank', 'Reiseadapter', 'Kopfhörer']]
+    ];
+
+    /* --- HTML sicher zusammensetzen ----------------------------------------
+       Werte in html`…` werden immer maskiert. So kann auch eine importierte
+       Datei von Freunden keinen Code einschleusen. */
+    class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
+    const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const part = (v) => {
+      if (v === null || v === undefined || v === false) return '';
+      if (Array.isArray(v)) return v.map(part).join('');
+      return v instanceof Safe ? v.s : esc(v);
+    };
+    const html = (strings, ...vals) => new Safe(strings.reduce((out, s, i) => out + s + (i < vals.length ? part(vals[i]) : ''), ''));
+    const icon = (name) => new Safe(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
+
+    /* --- Kleine Helfer ----------------------------------------------------- */
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+    const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+    /* Datumswerte sind reine Kalendertage ("2026-07-14"), gerechnet wird in UTC,
+       damit Sommerzeit und Gerätezeitzone nichts verschieben. */
+    const toUTC = (d) => new Date(d + 'T00:00:00Z');
+    const addDays = (d, n) => new Date(toUTC(d).getTime() + n * 864e5).toISOString().slice(0, 10);
+    const diffDays = (a, b) => Math.round((toUTC(b) - toUTC(a)) / 864e5);
+    const today = () => {
+      const n = new Date();
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    };
+    const isDate = (s) => {
+      if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+      const d = toUTC(s);
+      return !isNaN(d) && d.toISOString().slice(0, 10) === s;
+    };
+    const isDateTime = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(s) && isDate(s.slice(0, 10));
+    const isTime = (s) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+    const fmt = (d, opts) => new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', ...opts }).format(toUTC(d));
+    const fmtDate = (d) => fmt(d, { day: 'numeric', month: 'short', year: 'numeric' });
+    const fmtRange = (a, b) => {
+      if (a === b) return fmtDate(a);
+      const sameYear = a.slice(0, 4) === b.slice(0, 4);
+      return `${fmt(a, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })} – ${fmtDate(b)}`;
+    };
+    const fmtDateTime = (s) => `${fmt(s.slice(0, 10), { weekday: 'short', day: 'numeric', month: 'short' })}, ${s.slice(11)} Uhr`;
+
+    const validTz = (tz) => {
+      try { new Intl.DateTimeFormat('de-DE', { timeZone: tz }); return typeof tz === 'string' && tz !== ''; } catch { return false; }
+    };
+    const deviceTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin';
+
+    const money = (n, cur) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: cur }).format(n);
+    const plainNum = (n) => new Intl.NumberFormat('de-DE', { useGrouping: false, maximumFractionDigits: 6 }).format(n);
+    const curName = (c) => {
+      try { return new Intl.DisplayNames('de', { type: 'currency' }).of(c); } catch { return c; }
+    };
+
+    /* Liest "12,50", "1.234,50", "1234.5". Bei Kursen ist ein einzelner Punkt immer ein Komma. */
+    const parseNum = (raw, isRate = false) => {
+      let s = String(raw || '').replace(/[\s'’]/g, '');
+      if (!/^\d[\d.,]*$|^[.,]\d+$/.test(s)) return NaN;
+      const comma = s.lastIndexOf(',');
+      const dot = s.lastIndexOf('.');
+      if (comma > -1 && dot > -1) {
+        s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+      } else if (comma > -1) {
+        s = s.replace(',', '.');
+      } else if (!isRate && /^\d{1,3}(\.\d{3})+$/.test(s)) {
+        s = s.replace(/\./g, '');
+      }
+      return /^\d*\.?\d*$/.test(s) ? Number(s) : NaN;
+    };
+
+    /* --- Daten prüfen und laden -------------------------------------------- */
+    const text = (v, max = 200) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+    const number = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0);
+    const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+    const safeId = (v) => (typeof v === 'string' && /^[a-z0-9-]{4,40}$/i.test(v) ? v : uid());
+    const currency = (v, fallback) => (typeof v === 'string' && /^[A-Z]{3}$/.test(v) ? v : fallback);
+
+    /* Bringt jede Reise (auch aus fremden Dateien) in genau das Format der App.
+       Gibt null zurück, wenn die Pflichtangaben fehlen. */
+    function normalizeTrip(t) {
+      if (!t || typeof t !== 'object' || !text(t.destination) || !isDate(t.start)) return null;
+      let end = isDate(t.end) && t.end >= t.start ? t.end : t.start;
+      if (diffDays(t.start, end) >= MAX_DAYS) end = addDays(t.start, MAX_DAYS - 1);
+      return {
+        id: safeId(t.id),
+        demo: t.demo === true,
+        title: text(t.title),
+        destination: text(t.destination),
+        start: t.start,
+        end,
+        timezone: validTz(t.timezone) ? t.timezone : deviceTz(),
+        color: Object.hasOwn(COLORS, t.color) ? t.color : 'petrol',
+        notes: text(t.notes, 5000),
+        homeCurrency: currency(t.homeCurrency, 'EUR'),
+        currency: currency(t.currency, 'EUR'),
+        rate: number(t.rate) || 1,
+        budget: number(t.budget),
+        bookings: list(t.bookings).map((b) => ({
+          id: safeId(b.id),
+          type: Object.hasOwn(BOOKING_TYPES, b.type) ? b.type : 'other',
+          title: text(b.title) || 'Buchung',
+          from: text(b.from),
+          to: text(b.to),
+          start: isDateTime(b.start) ? b.start : '',
+          end: isDateTime(b.end) ? b.end : '',
+          code: text(b.code, 60),
+          address: text(b.address, 300),
+          note: text(b.note, 1000)
+        })),
+        activities: list(t.activities).filter((a) => isDate(a.date) && text(a.title)).map((a) => ({
+          id: safeId(a.id),
+          date: a.date,
+          time: isTime(a.time) ? a.time : '',
+          title: text(a.title),
+          place: text(a.place, 300),
+          note: text(a.note, 1000),
+          done: a.done === true
+        })),
+        packing: list(t.packing).map((c) => ({
+          id: safeId(c.id),
+          name: text(c.name) || 'Kategorie',
+          items: list(c.items).filter((i) => text(i.name)).map((i) => ({ id: safeId(i.id), name: text(i.name), done: i.done === true }))
+        })),
+        expenses: list(t.expenses).map((e) => ({
+          id: safeId(e.id),
+          date: isDate(e.date) ? e.date : t.start,
+          title: text(e.title) || 'Ausgabe',
+          category: EXPENSE_CATS.includes(e.category) ? e.category : 'Sonstiges',
+          amount: number(e.amount),
+          local: e.local === true
+        }))
+      };
+    }
+
+    let state = { version: DATA_VERSION, trips: [] };
+    let storageProblem = '';
+
+    function load() {
+      let raw;
+      try {
+        raw = localStorage.getItem(STORE_KEY);
+      } catch {
+        storageProblem = 'Dein Browser blockiert den lokalen Speicher. Eingaben gehen beim Schließen verloren.';
+        state.trips = [demoTrip()];
+        return;
+      }
+      if (raw === null) {
+        state.trips = [demoTrip()];
+        save();
+        return;
+      }
+      try {
+        state.trips = list(JSON.parse(raw).trips).map(normalizeTrip).filter(Boolean);
+      } catch {
+        /* Beschädigte Daten nie stillschweigend überschreiben */
+        try { localStorage.setItem(STORE_KEY + '.beschaedigt', raw); } catch { /* kein Platz */ }
+        state.trips = [];
+        storageProblem = 'Die gespeicherten Daten waren nicht lesbar. Spiele dein letztes Backup ein.';
+      }
+    }
+
+    function save() {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(state));
+        return true;
+      } catch {
+        toast('Speichern fehlgeschlagen. Der Speicher ist voll oder gesperrt. Bitte ein Backup exportieren.');
+        return false;
+      }
+    }
+
+    function commit() { const ok = save(); render(); return ok; }
+
+    /* Löschen mit Rückgängig-Option */
+    function removeWithUndo(message, change) {
+      const before = JSON.stringify(state.trips);
+      change();
+      if (commit()) toast(message, () => { state.trips = JSON.parse(before); commit(); });
+    }
+
+    /* --- Demo-Reise --------------------------------------------------------- */
+    function demoTrip() {
+      const start = addDays(today(), 24);
+      const d = (n) => addDays(start, n);
+      const packed = ['Reisepass / Personalausweis', 'Kreditkarte', 'Reiseadapter', 'Powerbank', 'Bequeme Schuhe'];
+      return normalizeTrip({
+        demo: true,
+        title: 'Japan-Rundreise',
+        destination: 'Tokio & Kyoto, Japan',
+        start, end: d(8),
+        timezone: 'Asia/Tokyo',
+        color: 'koralle',
+        notes: 'Das ist eine Beispielreise mit erfundenen Buchungen. Probiere alles aus und lösche sie, wenn du startklar bist.',
+        homeCurrency: 'EUR', currency: 'JPY', rate: 160, budget: 2800,
+        bookings: [
+          { type: 'flight', title: 'Flug XY 716', from: 'Frankfurt (FRA)', to: 'Tokio (HND)', start: d(0) + 'T13:20', end: d(1) + 'T09:55', code: 'DEMO42', address: 'Flughafen Frankfurt Terminal 1' },
+          { type: 'stay', title: 'Beispielhotel Asakusa', start: d(1) + 'T15:00', end: d(5) + 'T11:00', code: 'HTL-1234', address: 'Asakusa, Taito, Tokio' },
+          { type: 'train', title: 'Shinkansen', from: 'Tokio', to: 'Kyoto', start: d(5) + 'T12:00', end: d(5) + 'T14:15', address: 'Tokyo Station' },
+          { type: 'stay', title: 'Beispiel-Ryokan Gion', start: d(5) + 'T16:00', end: d(8) + 'T10:00', code: 'RYO-5678', address: 'Gion, Kyoto' }
+        ],
+        activities: [
+          { date: d(1), time: '16:30', title: 'Senso-ji Tempel', place: 'Senso-ji, Asakusa, Tokio' },
+          { date: d(1), time: '19:00', title: 'Ramen essen', note: 'Früh ins Bett wegen Jetlag' },
+          { date: d(2), time: '09:30', title: 'Meiji-Schrein', place: 'Meiji Jingu, Tokio' },
+          { date: d(2), time: '17:00', title: 'Shibuya Crossing', place: 'Shibuya Crossing, Tokio' },
+          { date: d(6), time: '08:00', title: 'Fushimi Inari', place: 'Fushimi Inari Taisha, Kyoto', note: 'Morgens ist es noch leer' }
+        ],
+        packing: PACKING_TEMPLATE.map(([name, items]) => ({ name, items: items.map((n) => ({ name: n, done: packed.includes(n) })) })),
+        expenses: [
+          { date: today(), title: 'Hin- und Rückflug', category: 'Transport', amount: 890, local: false },
+          { date: today(), title: 'Anzahlung Hotel', category: 'Unterkunft', amount: 48000, local: true },
+          { date: today(), title: 'Shinkansen-Tickets', category: 'Transport', amount: 14000, local: true }
+        ]
+      });
+    }
+
+    /* --- Berechnungen ------------------------------------------------------- */
+    const tripName = (t) => t.title || t.destination;
+    const tripDays = (t) => Array.from({ length: diffDays(t.start, t.end) + 1 }, (_, i) => addDays(t.start, i));
+    const inHome = (t, e) => (e.local && t.currency !== t.homeCurrency ? e.amount / t.rate : e.amount);
+    const spentOf = (t) => t.expenses.reduce((sum, e) => sum + inHome(t, e), 0);
+    const packOf = (t) => {
+      const items = t.packing.flatMap((c) => c.items);
+      const done = items.filter((i) => i.done).length;
+      return { done, all: items.length, pct: items.length ? Math.round((done / items.length) * 100) : 0 };
+    };
+    const phase = (t) => (today() < t.start ? 'before' : today() > t.end ? 'past' : 'now');
+    function countdown(t) {
+      const p = phase(t);
+      if (p === 'past') return 'Vorbei';
+      if (p === 'now') return `Läuft: Tag ${diffDays(t.start, today()) + 1} von ${diffDays(t.start, t.end) + 1}`;
+      const n = diffDays(today(), t.start);
+      return n === 1 ? 'Morgen geht’s los' : `Noch ${n} Tage`;
+    }
+    const mapsUrl = (q) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+
+    /* Höhenlinien wie auf einer Wanderkarte, für jede Reise ein eigenes Muster */
+    function contours(t) {
+      let h = 2166136261;
+      for (const c of t.id + t.destination) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+      const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507) + 1 | 0; return ((h >>> 8) & 0xffff) / 0xffff; };
+      const cx = 230 + rnd() * 130;
+      const cy = 30 + rnd() * 70;
+      const waves = [2, 3, 5].map((f) => ({ f, a: (0.05 + rnd() * 0.13) / (f / 2), p: rnd() * 6.28 }));
+      let paths = '';
+      for (let r = 14; r < 420; r += 21) {
+        const pts = [];
+        for (let i = 0; i < 48; i++) {
+          const a = (i / 48) * Math.PI * 2;
+          const k = 1 + waves.reduce((s, w) => s + w.a * Math.sin(w.f * a + w.p + r / 130), 0);
+          pts.push(`${(cx + Math.cos(a) * r * k * 1.25).toFixed(1)} ${(cy + Math.sin(a) * r * k).toFixed(1)}`);
+        }
+        paths += `<path d="M${pts.join('L')}Z"/>`;
+      }
+      return new Safe(`<svg class="contours" viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${paths}</svg>`);
+    }
+
+    const bar = (pct, label, over = false) => html`<div class="bar${over ? ' over' : ''}" role="progressbar" aria-label="${label}" aria-valuenow="${clamp(Math.round(pct), 0, 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${clamp(pct, 0, 100)}%"></i></div>`;
+
+    /* --- Navigation über die Adresse (#/reise/<id>/<tab>) ------------------- */
+    function route() {
+      const [, kind, id, tab] = location.hash.split('/');
+      const trip = kind === 'reise' ? state.trips.find((t) => t.id === id) : null;
+      return { trip, tab: TABS.some((x) => x.id === tab) ? tab : 'uebersicht' };
+    }
+
+    /* --- Ansichten ---------------------------------------------------------- */
+    let lastView = null;
+
+    function render() {
+      const { trip, tab } = route();
+      const viewKey = trip ? trip.id + tab : 'home';
+      const focusId = document.activeElement && document.activeElement.id;
+
+      const dark = document.documentElement.dataset.theme === 'dark';
+      $('meta[name="theme-color"]').content = dark ? '#0c1618' : '#edf2f1';
+      $('#topbar').innerHTML = html`
+        ${trip ? html`<a class="icon-btn" href="#/" aria-label="Zurück zu allen Reisen">${icon('arrow-left')}</a>` : ''}
+        <div class="brand">${trip ? '' : icon('compass')}<span>${trip ? tripName(trip) : 'Reiseplaner'}</span></div>
+        <button class="icon-btn" id="btn-backup" data-action="backup" aria-label="Backup und Import" title="Backup und Import">${icon('archive')}</button>
+        <button class="icon-btn" id="btn-theme" data-action="theme" aria-label="${dark ? 'Zum hellen Design wechseln' : 'Zum dunklen Design wechseln'}" title="${dark ? 'Helles Design' : 'Dunkles Design'}">${icon(dark ? 'sun' : 'moon')}</button>`;
+
+      $('#shell').classList.toggle('has-tabs', !!trip);
+      $('#tabs').hidden = !trip;
+      $('#tabs').innerHTML = trip ? html`${TABS.map((x) => html`<a href="#/reise/${trip.id}/${x.id}"${x.id === tab ? new Safe(' aria-current="page"') : ''}>${icon(x.icon)}<span>${x.label}</span></a>`)}` : '';
+
+      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget };
+      $('#main').innerHTML = html`
+        ${storageProblem ? html`<div class="notice" role="alert">${icon('circle-alert')}<p>${storageProblem}</p></div>` : ''}
+        ${trip ? views[tab](trip) : viewHome()}`;
+      document.title = trip ? `${tripName(trip)} · Reiseplaner` : 'Reiseplaner';
+
+      if (viewKey !== lastView) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        if (lastView !== null) $('#main').focus({ preventScroll: true });
+        lastView = viewKey;
+        const now = trip && tab === 'tagesplan' && document.getElementById('tag-' + today());
+        if (now) now.scrollIntoView({ behavior: 'instant' });
+      } else if (focusId) {
+        const el = document.getElementById(focusId);
+        if (el && el !== document.activeElement) el.focus({ preventScroll: true });
+      }
+      tick();
+    }
+
+    function viewHome() {
+      const order = { now: 0, before: 1, past: 2 };
+      const trips = [...state.trips].sort((a, b) => order[phase(a)] - order[phase(b)] ||
+        (phase(a) === 'past' ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)));
+      const active = trips.filter((t) => phase(t) !== 'past');
+      const past = trips.filter((t) => phase(t) === 'past');
+      return html`
+        <div class="page-head">
+          <h1>Meine Reisen</h1>
+          <button class="btn primary" id="btn-new" data-action="trip-new">${icon('plus')} Neue Reise</button>
+        </div>
+        ${trips.length === 0 ? html`
+          <div class="empty">
+            <h2>Wohin geht’s als Nächstes?</h2>
+            <p>Lege deine erste Reise an oder importiere eine Datei von Freunden.</p>
+            <div class="row">
+              <button class="btn" data-action="import">${icon('upload')} Importieren</button>
+              <button class="btn" data-action="demo">Demo-Reise laden</button>
+            </div>
+          </div>` : ''}
+        ${active.length ? html`<div class="trips">${active.map(tripCard)}</div>` : ''}
+        ${past.length ? html`<section class="section"><div class="section-head"><h2>Vergangene Reisen</h2></div><div class="trips past">${past.map(tripCard)}</div></section>` : ''}`;
+    }
+
+    function tripCard(t) {
+      const pack = packOf(t);
+      const spent = spentOf(t);
+      return html`
+        <article class="trip c-${t.color}">
+          <div class="trip-cover">
+            ${contours(t)}
+            ${t.demo ? html`<span class="badge">Demo-Reise</span>` : ''}
+            <h2><a href="#/reise/${t.id}/uebersicht">${tripName(t)}</a></h2>
+            ${t.title ? html`<p class="wrap-any">${t.destination}</p>` : ''}
+            <p>${fmtRange(t.start, t.end)}</p>
+          </div>
+          <div class="trip-stub">
+            <div class="stub-top">
+              <span class="count num">${countdown(t)}</span>
+              <button class="icon-btn" data-action="trip-delete" data-id="${t.id}" aria-label="${tripName(t)} löschen" title="Reise löschen">${icon('trash-2')}</button>
+            </div>
+            <div class="meters">
+              <div>
+                <div class="meter-label"><span class="muted">Gepackt</span><b class="num">${pack.all ? `${pack.done} von ${pack.all}` : 'Keine Liste'}</b></div>
+                ${bar(pack.pct, 'Packliste')}
+              </div>
+              <div>
+                <div class="meter-label"><span class="muted">${t.budget ? `Budget ${money(t.budget, t.homeCurrency)}` : 'Ausgaben'}</span><b class="num${t.budget && spent > t.budget ? ' over-text' : ''}">${money(spent, t.homeCurrency)}</b></div>
+                ${t.budget ? bar((spent / t.budget) * 100, 'Budget verbraucht', spent > t.budget) : ''}
+              </div>
+            </div>
+          </div>
+        </article>`;
+    }
+
+    function viewOverview(t) {
+      const days = diffDays(t.start, t.end) + 1;
+      const pack = packOf(t);
+      const sorted = [...t.bookings].sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
+      const stays = sorted.filter((b) => b.type === 'stay');
+      const moves = sorted.filter((b) => b.type !== 'stay');
+      const group = (title, items, type, label, hint) => html`
+        <section class="section">
+          <div class="section-head"><h2>${title}</h2><button class="btn" data-action="booking-new" data-type="${type}" id="add-${type}">${icon('plus')} ${label}</button></div>
+          ${items.length ? html`<div class="bookings">${items.map(bookingCard)}</div>` : html`<p class="empty">${hint}</p>`}
+        </section>`;
+      return html`
+        <section class="hero c-${t.color}">
+          ${contours(t)}
+          <h1>${tripName(t)}</h1>
+          <p class="hero-meta wrap-any">${t.title ? html`${t.destination}<br>` : ''}${fmtRange(t.start, t.end)}</p>
+          <p class="count num">${countdown(t)}</p>
+          <div class="row">
+            <button class="btn" id="trip-edit" data-action="trip-edit">${icon('pencil')} Bearbeiten</button>
+            <button class="btn" id="trip-share" data-action="trip-share">${icon('share-2')} Teilen</button>
+            <button class="btn" data-action="trip-delete" data-id="${t.id}">${icon('trash-2')} Löschen</button>
+          </div>
+        </section>
+        <div class="facts">
+          <section class="panel">
+            <h2>Uhrzeit am Zielort</h2>
+            <p class="clock-time" data-clock="${t.timezone}"></p>
+            <p class="muted" data-clock-info="${t.timezone}"></p>
+          </section>
+          <section class="panel">
+            <h2 class="sr">Eckdaten</h2>
+            <dl class="deflist">
+              <dt>Dauer</dt><dd>${plural(days, 'Tag', 'Tage')}</dd>
+              <dt>Zeitzone</dt><dd>${t.timezone.replace(/_/g, ' ')}</dd>
+              <dt>Währung</dt><dd>${curName(t.currency)}</dd>
+              <dt>Gepackt</dt><dd class="num">${pack.done} von ${pack.all}</dd>
+              <dt>Ausgegeben</dt><dd class="num">${money(spentOf(t), t.homeCurrency)}${t.budget ? ` von ${money(t.budget, t.homeCurrency)}` : ''}</dd>
+            </dl>
+            ${t.notes ? html`<p class="trip-notes">${t.notes}</p>` : ''}
+          </section>
+        </div>
+        ${group('Flüge & Transport', moves, 'flight', 'Buchung', 'Noch keine Flüge, Züge oder Mietwagen eingetragen.')}
+        ${group('Unterkünfte', stays, 'stay', 'Unterkunft', 'Noch keine Unterkunft eingetragen.')}`;
+    }
+
+    function bookingCard(b) {
+      const type = BOOKING_TYPES[b.type];
+      return html`
+        <article class="booking">
+          <span class="booking-icon">${icon(type.icon)}</span>
+          <div class="booking-body">
+            <h3>${b.title}</h3>
+            ${b.from || b.to ? html`<p>${[b.from, b.to].filter(Boolean).join(' → ')}</p>` : ''}
+            ${b.start ? html`<p class="small"><span class="muted">${type.start.replace(' (Ortszeit)', '')}:</span> ${fmtDateTime(b.start)}</p>` : ''}
+            ${b.end ? html`<p class="small"><span class="muted">${type.end.replace(' (Ortszeit)', '')}:</span> ${fmtDateTime(b.end)}</p>` : ''}
+            ${b.address ? html`<p class="small muted">${b.address}</p>` : ''}
+            ${b.note ? html`<p class="small muted">${b.note}</p>` : ''}
+            ${b.code || b.address ? html`<div class="booking-actions">
+              ${b.code ? html`<button class="btn" data-action="copy" data-text="${b.code}" aria-label="Buchungscode ${b.code} kopieren">${icon('copy')} <span class="code">${b.code}</span></button>` : ''}
+              ${b.address ? html`<a class="btn" href="${mapsUrl(b.address)}" target="_blank" rel="noopener noreferrer">${icon('map-pin')} Google Maps</a>` : ''}
+            </div>` : ''}
+          </div>
+          <button class="icon-btn" id="b-${b.id}" data-action="booking-edit" data-id="${b.id}" aria-label="${b.title} bearbeiten">${icon('pencil')}</button>
+        </article>`;
+    }
+
+    function viewPlan(t) {
+      const days = tripDays(t);
+      const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99');
+      const outside = t.activities.filter((a) => a.date < t.start || a.date > t.end).sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b));
+      const done = t.activities.filter((a) => a.done).length;
+      return html`
+        <div class="page-head">
+          <h1>Tagesplan</h1>
+          <p class="muted">${t.activities.length ? `${done} von ${t.activities.length} erledigt` : plural(days.length, 'Tag', 'Tage')}</p>
+        </div>
+        <div class="day-strip" role="group" aria-label="Zu einem Tag springen">
+          ${days.map((d) => html`<button class="day-chip${d === today() ? ' today' : ''}" data-action="day-jump" data-date="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"><span>${fmt(d, { weekday: 'short' })}</span><b class="num">${Number(d.slice(8))}</b></button>`)}
+        </div>
+        ${outside.length ? html`
+          <section class="day">
+            <div class="day-head"><div><h2>Außerhalb des Zeitraums</h2><p>Die Reisedaten wurden geändert. Tippe auf den Stift, um einen neuen Tag zu wählen.</p></div></div>
+            <ul class="list">${outside.map((a) => activityRow(a, true))}</ul>
+          </section>` : ''}
+        ${days.map((d, i) => {
+          const items = t.activities.filter((a) => a.date === d).sort(byTime);
+          return html`
+            <section class="day" id="tag-${d}">
+              <div class="day-head">
+                <div><h2>${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p>Tag ${i + 1}${d === today() ? ' · Heute' : ''}</p></div>
+                <button class="btn" id="add-${d}" data-action="activity-new" data-date="${d}" aria-label="Aktivität am ${fmt(d, { day: 'numeric', month: 'long' })} hinzufügen">${icon('plus')} Aktivität</button>
+              </div>
+              ${items.length ? html`<ul class="list">${items.map((a) => activityRow(a))}</ul>` : html`<p class="day-empty">Noch nichts geplant</p>`}
+            </section>`;
+        })}`;
+    }
+
+    const checkbox = (id, checked, action, label) => html`<span class="check"><input type="checkbox" id="${id}" data-change="${action}"${checked ? new Safe(' checked') : ''}${label ? html` aria-label="${label}"` : ''}>${icon('check')}</span>`;
+
+    function activityRow(a, withDate = false) {
+      return html`
+        <li class="${a.done ? 'done' : ''}">
+          <label>${checkbox('a-' + a.id, a.done, 'activity-toggle', `${a.title} erledigt`)}</label>
+          ${a.time ? html`<span class="act-time">${a.time}</span>` : ''}
+          <div class="list-body">
+            <h3>${a.title}</h3>
+            ${withDate ? html`<p>${fmtDate(a.date)}</p>` : ''}
+            ${a.place ? html`<p><a href="${mapsUrl(a.place)}" target="_blank" rel="noopener noreferrer">${a.place}</a></p>` : ''}
+            ${a.note ? html`<p>${a.note}</p>` : ''}
+          </div>
+          <button class="icon-btn" id="ae-${a.id}" data-action="activity-edit" data-id="${a.id}" aria-label="${a.title} bearbeiten">${icon('pencil')}</button>
+        </li>`;
+    }
+
+    function viewPacking(t) {
+      const p = packOf(t);
+      return html`
+        <div class="page-head">
+          <h1>Packliste</h1>
+          <button class="btn" id="cat-new" data-action="cat-new">${icon('plus')} Kategorie</button>
+        </div>
+        <section class="panel">
+          <div class="total-row"><b class="num">${p.done} von ${p.all} eingepackt</b><b class="num">${p.pct} %</b></div>
+          ${bar(p.pct, 'Packfortschritt')}
+        </section>
+        ${t.packing.length ? '' : html`<p class="empty section">Lege eine Kategorie an, zum Beispiel „Kleidung“, und füge deine Sachen hinzu.</p>`}
+        <div class="pack-grid">
+          ${t.packing.map((c) => html`
+            <section class="pack-cat">
+              <div class="pack-head">
+                <h2>${c.name}</h2>
+                <span class="muted small num">${c.items.filter((i) => i.done).length}/${c.items.length}</span>
+                <button class="icon-btn" id="ce-${c.id}" data-action="cat-edit" data-id="${c.id}" aria-label="Kategorie ${c.name} bearbeiten">${icon('pencil')}</button>
+              </div>
+              <ul>${c.items.map((i) => html`
+                <li class="pack-item${i.done ? ' done' : ''}">
+                  <label>${checkbox('p-' + i.id, i.done, 'pack-toggle')}<span class="item-name">${i.name}</span></label>
+                  <button class="icon-btn" data-action="pack-delete" data-id="${i.id}" aria-label="${i.name} entfernen">${icon('x')}</button>
+                </li>`)}</ul>
+              <form class="pack-add" data-submit="pack-add" data-id="${c.id}">
+                <input id="pn-${c.id}" name="name" maxlength="200" placeholder="Eintrag hinzufügen" aria-label="Neuer Eintrag in ${c.name}" autocomplete="off" enterkeyhint="done">
+                <button class="icon-btn" aria-label="Eintrag in ${c.name} hinzufügen">${icon('plus')}</button>
+              </form>
+            </section>`)}
+        </div>`;
+    }
+
+    function viewBudget(t) {
+      const spent = spentOf(t);
+      const over = t.budget > 0 && spent > t.budget;
+      const foreign = t.currency !== t.homeCurrency;
+      const sums = EXPENSE_CATS.map((c) => [c, t.expenses.filter((e) => e.category === c).reduce((s, e) => s + inHome(t, e), 0)])
+        .filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+      const items = t.expenses.map((e, i) => [e, i]).sort((a, b) => b[0].date.localeCompare(a[0].date) || b[1] - a[1]).map(([e]) => e);
+      return html`
+        <div class="page-head">
+          <h1>Budget</h1>
+          <button class="btn primary" id="expense-new" data-action="expense-new">${icon('plus')} Ausgabe</button>
+        </div>
+        <div class="budget-grid">
+          <section class="panel">
+            <h2>Gesamtausgaben</h2>
+            <p class="total num">${money(spent, t.homeCurrency)}</p>
+            ${foreign ? html`<p class="muted num">≈ ${money(spent * t.rate, t.currency)}</p>` : ''}
+            <div class="total-row">
+              ${t.budget ? html`<span class="muted num">Budget: ${money(t.budget, t.homeCurrency)}</span><b class="num${over ? ' over-text' : ''}">${over ? `${money(spent - t.budget, t.homeCurrency)} drüber` : `${money(t.budget - spent, t.homeCurrency)} übrig`}</b>` : html`<span class="muted">Noch kein Budget festgelegt</span>`}
+            </div>
+            ${t.budget ? bar((spent / t.budget) * 100, 'Budget verbraucht', over) : ''}
+          </section>
+          <section class="panel">
+            <h2>Währung & Kurs</h2>
+            ${foreign ? html`
+              <form class="rate-form" data-submit="rate">
+                <label for="rate-input">1 ${t.homeCurrency} =</label>
+                <input id="rate-input" name="rate" inputmode="decimal" value="${plainNum(t.rate)}" autocomplete="off">
+                <span>${t.currency}</span>
+                <button class="btn">Übernehmen</button>
+              </form>
+              <p class="muted small">Der Kurs gilt für alle Ausgaben in ${t.currency}. Trage den aktuellen Kurs selbst ein.</p>` : html`<p class="muted">Du rechnest überall in ${curName(t.homeCurrency)}. Ein Umrechnungskurs ist nicht nötig.</p>`}
+            <button class="btn" id="budget-edit" data-action="budget-edit">${icon('pencil')} Budget & Währung ändern</button>
+          </section>
+        </div>
+        ${sums.length ? html`
+          <section class="section"><div class="section-head"><h2>Nach Kategorie</h2></div>
+            <ul class="panel cat-sums">${sums.map(([c, v]) => html`<li><span>${c}</span><b class="num">${money(v, t.homeCurrency)}</b><div class="bar" aria-hidden="true"><i style="width:${(v / spent) * 100}%"></i></div></li>`)}</ul>
+          </section>` : ''}
+        <section class="section"><div class="section-head"><h2>Ausgaben</h2></div>
+          ${items.length ? html`<ul class="list expenses">${items.map((e) => html`
+            <li>
+              <div class="list-body"><h3>${e.title}</h3><p>${e.category} · ${fmtDate(e.date)}</p></div>
+              <div class="amount">${money(inHome(t, e), t.homeCurrency)}${e.local && foreign ? html`<span>${money(e.amount, t.currency)}</span>` : ''}</div>
+              <button class="icon-btn" id="e-${e.id}" data-action="expense-edit" data-id="${e.id}" aria-label="${e.title} bearbeiten">${icon('pencil')}</button>
+            </li>`)}</ul>` : html`<p class="empty">Noch keine Ausgaben erfasst.</p>`}
+        </section>`;
+    }
+
+    /* --- Uhr am Zielort ------------------------------------------------------ */
+    function offsetMinutes(tz, date) {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+        .formatToParts(date).map((x) => [x.type, Number(x.value)]));
+      return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(date / 6e4) * 6e4) / 6e4);
+    }
+
+    let renderedDay = today();
+    function tick() {
+      const el = $('[data-clock]');
+      if (el) {
+        const now = new Date();
+        const tz = el.dataset.clock;
+        el.textContent = new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(now);
+        const diff = offsetMinutes(tz, now) - offsetMinutes(deviceTz(), now);
+        const abs = Math.abs(diff);
+        const hours = plainNum(Math.round((abs / 60) * 100) / 100);
+        const rel = diff === 0 ? 'gleiche Zeit wie bei dir' : `${hours} Std. ${diff > 0 ? 'später' : 'früher'} als bei dir`;
+        $('[data-clock-info]').textContent = `${new Intl.DateTimeFormat('de-DE', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(now)}, ${rel}`;
+      }
+      /* Nach Mitternacht Countdown und „Heute“ auffrischen, aber keine Eingabe stören */
+      const busy = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+      if (renderedDay !== today() && !busy && !$('#dialog').open) { renderedDay = today(); render(); }
+    }
+
+    /* --- Hinweis am unteren Rand --------------------------------------------- */
+    let toastTimer;
+    function toast(message, undo) {
+      const el = $('#toast');
+      el.innerHTML = html`<span>${message}</span>${undo ? html`<button type="button">Rückgängig</button>` : ''}`;
+      el.hidden = false;
+      if (undo) $('button', el).onclick = () => { el.hidden = true; undo(); };
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 8000 : 4500);
+    }
+
+    /* --- Dialoge ------------------------------------------------------------- */
+    const dialog = $('#dialog');
+    let onDialogSubmit = null;
+    let onDialogDelete = null;
+    let openerId = '';
+
+    function openDialog({ title, body, submit, danger = false, onSubmit, onDelete, cancel = 'Abbrechen' }) {
+      if (!dialog.open) openerId = document.activeElement?.id || '';
+      onDialogSubmit = onSubmit || null;
+      onDialogDelete = onDelete || null;
+      dialog.innerHTML = html`
+        <form data-submit="dialog" novalidate>
+          <div class="dialog-head"><h2 id="dialog-title">${title}</h2><button type="button" class="icon-btn" data-action="dialog-close" aria-label="Schließen">${icon('x')}</button></div>
+          <div class="dialog-body">${body}<p class="form-error" role="alert" hidden></p></div>
+          <div class="dialog-foot">
+            ${onDelete ? html`<button type="button" class="btn danger" data-action="dialog-delete">${icon('trash-2')} Löschen</button>` : ''}
+            <button type="button" class="btn" data-action="dialog-close">${cancel}</button>
+            ${submit ? html`<button class="btn ${danger ? 'danger solid' : 'primary'}">${submit}</button>` : ''}
+          </div>
+        </form>`;
+      if (!dialog.open) dialog.showModal();
+      dialog.scrollTop = 0;
+      const first = $('.dialog-body input:not([type=radio]):not([type=checkbox]):not([type=hidden])', dialog);
+      /* Auf Touch-Geräten nicht sofort die Tastatur aufklappen */
+      if (first && window.matchMedia('(hover: hover)').matches) first.focus();
+    }
+    const closeDialog = () => { if (dialog.open) dialog.close(); };
+    dialog.addEventListener('close', () => {
+      dialog.innerHTML = '';
+      onDialogSubmit = onDialogDelete = null;
+      if (openerId) document.getElementById(openerId)?.focus({ preventScroll: true });
+    });
+
+    /* Formularbausteine */
+    const field = (label, name, value = '', { half, hint, ...attrs } = {}) => html`
+      <label class="field${half ? ' half' : ''}"><span>${label}</span>
+        <input name="${name}" value="${value}"${Object.entries({ type: 'text', autocomplete: 'off', maxlength: 200, ...attrs }).map(([k, v]) => html` ${k}="${v}"`)}>
+        ${hint ? html`<small>${hint}</small>` : ''}</label>`;
+    const area = (label, name, value = '', max = 1000) => html`<label class="field"><span>${label}</span><textarea name="${name}" maxlength="${max}">${value}</textarea></label>`;
+    const option = (value, label, selected) => html`<option value="${value}"${value === selected ? new Safe(' selected') : ''}>${label}</option>`;
+    const select = (label, name, options, { half } = {}) => html`<label class="field${half ? ' half' : ''}"><span>${label}</span><select name="${name}">${options}</select></label>`;
+    const curOptions = (selected) => [...new Set([...CURRENCIES, selected])].map((c) => option(c, `${c} – ${curName(c)}`, selected));
+
+    function tzOptions(selected) {
+      let zones = [];
+      try { zones = Intl.supportedValuesOf('timeZone'); } catch { /* älterer Browser */ }
+      zones = [...new Set([...zones, ...PLACES.map((p) => p[1]), selected, deviceTz()])].sort();
+      return zones.map((z) => option(z, z.replace(/_/g, ' '), selected));
+    }
+
+    function tripForm(t) {
+      const isNew = !t;
+      const v = t || { title: '', destination: '', start: '', end: '', timezone: deviceTz(), homeCurrency: 'EUR', currency: 'EUR', budget: 0, color: Object.keys(COLORS)[state.trips.length % 6], notes: '' };
+      openDialog({
+        title: isNew ? 'Neue Reise' : 'Reise bearbeiten',
+        submit: isNew ? 'Reise anlegen' : 'Speichern',
+        body: html`<div class="fields" data-trip-form="${isNew ? 'new' : 'edit'}">
+          ${field('Reiseziel', 'destination', v.destination, { placeholder: 'z. B. Lissabon, Portugal' })}
+          ${field('Name der Reise (optional)', 'title', v.title, { placeholder: 'z. B. Sommerurlaub' })}
+          ${field('Von', 'start', v.start, { type: 'date', half: true })}
+          ${field('Bis', 'end', v.end, { type: 'date', half: true })}
+          ${select('Zeitzone am Zielort', 'timezone', tzOptions(v.timezone))}
+          ${select('Währung am Zielort', 'currency', curOptions(v.currency), { half: true })}
+          ${select('Heimatwährung', 'homeCurrency', curOptions(v.homeCurrency), { half: true })}
+          ${isNew ? field('Budget in Heimatwährung (optional)', 'budget', '', { inputmode: 'decimal', placeholder: 'z. B. 1500' }) : ''}
+          <fieldset class="swatches"><legend>Farbe</legend><div>${Object.entries(COLORS).map(([k, name]) => html`<label class="c-${k}" title="${name}"><input type="radio" name="color" value="${k}" aria-label="${name}"${k === v.color ? new Safe(' checked') : ''}></label>`)}</div></fieldset>
+          ${area('Notizen (optional)', 'notes', v.notes, 5000)}
+          ${isNew ? html`<label class="tick"><input type="checkbox" name="template" checked><span>Mit Standard-Packliste starten</span></label>` : ''}
+        </div>`,
+        onSubmit(f) {
+          if (!f.destination) return ['Bitte gib ein Reiseziel ein.', 'destination'];
+          if (!isDate(f.start)) return ['Bitte wähle ein Startdatum.', 'start'];
+          if (!isDate(f.end)) return ['Bitte wähle ein Enddatum.', 'end'];
+          if (f.end < f.start) return ['Das Enddatum liegt vor dem Startdatum.', 'end'];
+          if (diffDays(f.start, f.end) >= MAX_DAYS) return [`Eine Reise kann höchstens ${MAX_DAYS} Tage dauern.`, 'end'];
+          const budget = f.budget ? parseNum(f.budget) : 0;
+          if (isNaN(budget)) return ['Bitte gib das Budget als Zahl ein.', 'budget'];
+          const base = { title: f.title, destination: f.destination, start: f.start, end: f.end, timezone: f.timezone, currency: f.currency, homeCurrency: f.homeCurrency, color: f.color, notes: f.notes };
+          if (isNew) {
+            const trip = normalizeTrip({ ...base, budget, packing: f.template ? PACKING_TEMPLATE.map(([name, items]) => ({ name, items: items.map((n) => ({ name: n })) })) : [] });
+            state.trips.push(trip);
+            closeDialog();
+            save();
+            location.hash = `#/reise/${trip.id}/uebersicht`;
+            return;
+          }
+          const curChanged = t.currency !== f.currency || t.homeCurrency !== f.homeCurrency;
+          Object.assign(t, base);
+          if (curChanged) t.rate = 1;
+          closeDialog();
+          commit();
+          if (curChanged && t.currency !== t.homeCurrency) toast('Währung geändert. Bitte trage im Tab „Budget“ den neuen Kurs ein.');
+        }
+      });
+    }
+
+    function bookingForm(t, b, type = 'flight') {
+      const v = b || { type, title: '', from: '', to: '', start: '', end: '', code: '', address: '', note: '' };
+      openDialog({
+        title: b ? 'Buchung bearbeiten' : 'Neue Buchung',
+        submit: 'Speichern',
+        body: html`<div class="fields" data-booking-form>
+          ${select('Art', 'type', Object.entries(BOOKING_TYPES).map(([k, x]) => option(k, x.label, v.type)))}
+          ${field('Bezeichnung', 'title', v.title)}
+          ${field('Von', 'from', v.from, { half: true })}
+          ${field('Nach', 'to', v.to, { half: true })}
+          ${field('Beginn', 'start', v.start, { type: 'datetime-local' })}
+          ${field('Ende', 'end', v.end, { type: 'datetime-local' })}
+          ${field('Buchungscode', 'code', v.code, { maxlength: 60, autocapitalize: 'characters', spellcheck: 'false' })}
+          ${field('Adresse', 'address', v.address, { maxlength: 300, hint: 'Daraus wird der Google-Maps-Link erstellt.' })}
+          ${area('Notiz', 'note', v.note)}
+        </div>`,
+        onSubmit(f) {
+          if (!f.title) return ['Bitte gib eine Bezeichnung ein.', 'title'];
+          /* Flüge über die Datumsgrenze können (in Ortszeit) vor dem Abflug landen */
+          if (f.type !== 'flight' && f.start && f.end && f.end < f.start) return ['Das Ende liegt vor dem Beginn.', 'end'];
+          if (!BOOKING_TYPES[f.type].route) f.from = f.to = '';
+          if (b) Object.assign(b, f); else t.bookings.push({ id: uid(), ...f });
+          closeDialog();
+          commit();
+        },
+        onDelete: b && (() => removeWithUndo('Buchung gelöscht', () => { t.bookings = t.bookings.filter((x) => x !== b); }))
+      });
+      syncBookingForm();
+    }
+
+    function syncBookingForm() {
+      const form = $('form', dialog);
+      const type = BOOKING_TYPES[form.elements.type.value];
+      const label = (name, txt) => { form.elements[name].closest('.field').firstElementChild.textContent = txt; };
+      form.elements.from.closest('.field').hidden = form.elements.to.closest('.field').hidden = !type.route;
+      label('start', type.start);
+      label('end', type.end);
+      label('address', type.address);
+      form.elements.title.placeholder = type.hint;
+    }
+
+    function activityForm(t, a, date) {
+      const v = a || { date, time: '', title: '', place: '', note: '' };
+      openDialog({
+        title: a ? 'Aktivität bearbeiten' : 'Neue Aktivität',
+        submit: 'Speichern',
+        body: html`<div class="fields">
+          ${field('Was hast du vor?', 'title', v.title, { placeholder: 'z. B. Altstadt erkunden' })}
+          ${field('Tag', 'date', v.date, { type: 'date', half: true, min: t.start, max: t.end })}
+          ${field('Uhrzeit (optional)', 'time', v.time, { type: 'time', half: true })}
+          ${field('Ort (optional)', 'place', v.place, { maxlength: 300, hint: 'Wird als Google-Maps-Link angezeigt.' })}
+          ${area('Notiz (optional)', 'note', v.note)}
+        </div>`,
+        onSubmit(f) {
+          if (!f.title) return ['Bitte gib der Aktivität einen Namen.', 'title'];
+          if (!isDate(f.date) || f.date < t.start || f.date > t.end) return [`Bitte wähle einen Tag zwischen ${fmtDate(t.start)} und ${fmtDate(t.end)}.`, 'date'];
+          if (a) Object.assign(a, f); else t.activities.push({ id: uid(), ...f, done: false });
+          closeDialog();
+          commit();
+        },
+        onDelete: a && (() => removeWithUndo('Aktivität gelöscht', () => { t.activities = t.activities.filter((x) => x !== a); }))
+      });
+    }
+
+    function categoryForm(t, c) {
+      openDialog({
+        title: c ? 'Kategorie bearbeiten' : 'Neue Kategorie',
+        submit: 'Speichern',
+        body: html`<div class="fields">${field('Name', 'name', c ? c.name : '', { placeholder: 'z. B. Strand' })}</div>`,
+        onSubmit(f) {
+          if (!f.name) return ['Bitte gib einen Namen ein.', 'name'];
+          if (c) c.name = f.name; else t.packing.push({ id: uid(), name: f.name, items: [] });
+          closeDialog();
+          commit();
+        },
+        onDelete: c && (() => removeWithUndo('Kategorie gelöscht', () => { t.packing = t.packing.filter((x) => x !== c); }))
+      });
+    }
+
+    function expenseForm(t, e) {
+      const foreign = t.currency !== t.homeCurrency;
+      const v = e || { title: '', amount: '', local: foreign && phase(t) === 'now', category: 'Essen & Trinken', date: today() };
+      openDialog({
+        title: e ? 'Ausgabe bearbeiten' : 'Neue Ausgabe',
+        submit: 'Speichern',
+        body: html`<div class="fields">
+          ${field('Wofür?', 'title', v.title, { placeholder: 'z. B. Abendessen' })}
+          ${field(foreign ? 'Betrag' : `Betrag in ${t.homeCurrency}`, 'amount', v.amount === '' ? '' : plainNum(v.amount), { inputmode: 'decimal', placeholder: '0,00', half: true })}
+          ${foreign ? select('Währung', 'cur', [option('home', t.homeCurrency, v.local ? 'local' : 'home'), option('local', t.currency, v.local ? 'local' : 'home')], { half: true }) : ''}
+          ${select('Kategorie', 'category', EXPENSE_CATS.map((c) => option(c, c, v.category)), { half: true })}
+          ${field('Datum', 'date', v.date, { type: 'date', half: true })}
+        </div>`,
+        onSubmit(f) {
+          if (!f.title) return ['Bitte gib an, wofür du bezahlt hast.', 'title'];
+          const amount = parseNum(f.amount);
+          if (!(amount > 0)) return ['Bitte gib einen Betrag größer als 0 ein.', 'amount'];
+          if (!isDate(f.date)) return ['Bitte wähle ein Datum.', 'date'];
+          const data = { title: f.title, amount, local: foreign ? f.cur === 'local' : (e ? e.local : false), category: f.category, date: f.date };
+          if (e) Object.assign(e, data); else t.expenses.push({ id: uid(), ...data });
+          closeDialog();
+          commit();
+        },
+        onDelete: e && (() => removeWithUndo('Ausgabe gelöscht', () => { t.expenses = t.expenses.filter((x) => x !== e); }))
+      });
+    }
+
+    function budgetForm(t) {
+      openDialog({
+        title: 'Budget & Währung',
+        submit: 'Speichern',
+        body: html`<div class="fields">
+          ${field('Budget in Heimatwährung', 'budget', t.budget ? plainNum(t.budget) : '', { inputmode: 'decimal', placeholder: 'z. B. 1500' })}
+          ${select('Heimatwährung', 'homeCurrency', curOptions(t.homeCurrency), { half: true })}
+          ${select('Währung am Zielort', 'currency', curOptions(t.currency), { half: true })}
+          ${field('Kurs: So viel Zielwährung bekommst du für 1 Einheit Heimatwährung', 'rate', plainNum(t.rate), { inputmode: 'decimal' })}
+        </div>`,
+        onSubmit(f) {
+          const budget = f.budget ? parseNum(f.budget) : 0;
+          if (isNaN(budget)) return ['Bitte gib das Budget als Zahl ein.', 'budget'];
+          const rate = f.currency === f.homeCurrency ? 1 : parseNum(f.rate, true);
+          if (!(rate > 0)) return ['Bitte gib einen Kurs größer als 0 ein.', 'rate'];
+          Object.assign(t, { budget, homeCurrency: f.homeCurrency, currency: f.currency, rate });
+          closeDialog();
+          commit();
+        }
+      });
+    }
+
+    function deleteTrip(t) {
+      openDialog({
+        title: 'Reise löschen?',
+        submit: 'Reise löschen',
+        danger: true,
+        body: html`<p>„${tripName(t)}“ wird mit Tagesplan, Packliste, Buchungen und Ausgaben von diesem Gerät gelöscht.</p>`,
+        onSubmit() {
+          closeDialog();
+          removeWithUndo('Reise gelöscht', () => { state.trips = state.trips.filter((x) => x.id !== t.id); });
+          if (location.hash.includes(t.id)) location.hash = '#/';
+        }
+      });
+    }
+
+    /* --- Backup & Teilen ------------------------------------------------------ */
+    const slug = (s) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'reise';
+
+    function exportData(trips, kind) {
+      const json = JSON.stringify({ app: 'reiseplaner', version: DATA_VERSION, kind, exportedAt: new Date().toISOString(), trips }, null, 2);
+      const name = kind === 'trip' ? `reise-${slug(tripName(trips[0]))}` : `reiseplaner-backup-${today()}`;
+      return { json, name };
+    }
+
+    function download({ json, name }) {
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name + '.json';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      closeDialog();
+      toast(`${name}.json wurde erstellt`);
+    }
+
+    /* Manche Handys teilen keine .json-Dateien, dann wird dieselbe Datei als .txt verschickt */
+    function shareFile({ json, name }) {
+      if (!navigator.canShare) return null;
+      const files = [new File([json], name + '.json', { type: 'application/json' }), new File([json], name + '.txt', { type: 'text/plain' })];
+      return files.find((f) => navigator.canShare({ files: [f] })) || null;
+    }
+    async function share(data) {
+      try {
+        await navigator.share({ files: [shareFile(data)], title: data.name });
+      } catch (err) {
+        if (err.name !== 'AbortError') download(data);
+      }
+    }
+
+    const shareButtons = (kind) => html`<div class="row">
+      ${shareFile({ json: '{}', name: 'test' }) ? html`<button type="button" class="btn primary" data-action="${kind}-send">${icon('share-2')} Senden</button>` : ''}
+      <button type="button" class="btn" data-action="${kind}-download">${icon('download')} Datei speichern</button></div>`;
+
+    function shareTripDialog(t) {
+      openDialog({
+        title: 'Reise teilen',
+        cancel: 'Schließen',
+        body: html`
+          <p>Schicke die Datei an Freunde oder auf dein anderes Gerät. Dort öffnet man den Reiseplaner und tippt oben auf das Archiv-Symbol und „Datei auswählen“.</p>
+          <div class="choice">
+            <label class="tick"><input type="checkbox" name="codes" checked><span>Buchungscodes mitschicken<br><span class="muted small">Für Freunde besser ausschalten. Mit Code und Nachname lassen sich viele Buchungen ändern.</span></span></label>
+            <label class="tick"><input type="checkbox" name="expenses" checked><span>Budget und Ausgaben mitschicken</span></label>
+          </div>
+          ${shareButtons('trip')}`
+      });
+      dialog.dataset.trip = t.id;
+    }
+
+    function tripExport() {
+      const t = structuredClone(state.trips.find((x) => x.id === dialog.dataset.trip));
+      const form = $('form', dialog);
+      if (!form.elements.codes.checked) t.bookings.forEach((b) => { b.code = ''; });
+      if (!form.elements.expenses.checked) { t.expenses = []; t.budget = 0; }
+      return exportData([t], 'trip');
+    }
+
+    function backupDialog() {
+      openDialog({
+        title: 'Backup & Import',
+        cancel: 'Schließen',
+        body: html`
+          <p>Deine Reisen liegen nur in diesem Browser. Werden die Browserdaten gelöscht, sind sie weg. Sichere sie deshalb ab und zu.</p>
+          <div class="choice"><h3>Alles sichern</h3><p>${state.trips.length ? `${plural(state.trips.length, 'Reise', 'Reisen')} in einer Datei, zum Aufbewahren oder für dein anderes Gerät.` : 'Du hast noch keine Reisen.'}</p>${state.trips.length ? shareButtons('all') : ''}</div>
+          <div class="choice"><h3>Datei importieren</h3><p>Eine einzelne Reise oder ein komplettes Backup.</p>
+            <button type="button" class="btn" data-action="import">${icon('upload')} Datei auswählen</button></div>`
+      });
+    }
+
+    async function importFile(file) {
+      let trips;
+      let kind;
+      try {
+        const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+        if (data.app !== 'reiseplaner' || !Array.isArray(data.trips)) throw new Error('format');
+        if (data.version > DATA_VERSION) {
+          closeDialog();
+          toast('Diese Datei stammt aus einer neueren Version. Bitte lade die App neu.');
+          return;
+        }
+        kind = data.kind;
+        trips = data.trips.map(normalizeTrip).filter(Boolean);
+        if (!trips.length) throw new Error('leer');
+      } catch {
+        closeDialog();
+        toast('Diese Datei enthält keine lesbaren Reisen.');
+        return;
+      }
+      const known = trips.filter((t) => state.trips.some((x) => x.id === t.id)).length;
+      const names = trips.slice(0, 5).map(tripName).join(', ') + (trips.length > 5 ? ' …' : '');
+      const canReplaceAll = kind === 'backup' && state.trips.length > 0;
+      if (!known && !canReplaceAll) { applyImport(trips, 'update'); return; }
+
+      const radio = (value, title, info, checked) => html`<label class="tick"><input type="radio" name="mode" value="${value}"${checked ? new Safe(' checked') : ''}><span>${title}<br><span class="muted small">${info}</span></span></label>`;
+      openDialog({
+        title: 'Import',
+        submit: 'Importieren',
+        body: html`
+          <p class="wrap-any">Gefunden: ${names}</p>
+          <div class="choice">
+            ${known
+              ? radio('update', 'Vorhandene Reisen aktualisieren', `${plural(known, 'Reise gibt', 'Reisen geben')} es hier schon. ${known === 1 ? 'Sie wird' : 'Sie werden'} durch den Stand aus der Datei ersetzt.`, true)
+              : radio('update', 'Hinzufügen', 'Deine bisherigen Reisen bleiben unverändert.', true)}
+            ${known ? radio('copy', 'Als Kopie hinzufügen', 'Deine bisherigen Reisen bleiben unverändert.') : ''}
+            ${canReplaceAll ? radio('replace', 'Alles ersetzen', 'Alle Reisen auf diesem Gerät werden entfernt und durch das Backup ersetzt.') : ''}
+          </div>`,
+        onSubmit(f) { closeDialog(); applyImport(trips, f.mode); }
+      });
+    }
+
+    function applyImport(trips, mode) {
+      closeDialog();
+      removeWithUndo(`${plural(trips.length, 'Reise', 'Reisen')} importiert`, () => {
+        if (mode === 'replace') { state.trips = trips; return; }
+        for (const t of trips) {
+          const i = state.trips.findIndex((x) => x.id === t.id);
+          if (i < 0) state.trips.push(t);
+          else if (mode === 'copy') state.trips.push({ ...t, id: uid(), title: `${tripName(t)} (Kopie)` });
+          else state.trips[i] = t;
+        }
+      });
+    }
+
+    /* --- Aktionen ------------------------------------------------------------- */
+    const byId = (items, id) => items.find((x) => x.id === id);
+
+    const actions = {
+      skip: () => $('#main').focus(),
+      theme() {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem(THEME_KEY, next); } catch { /* gilt dann nur bis zum Schließen */ }
+        render();
+      },
+      backup: backupDialog,
+      import: () => $('#import-file').click(),
+      demo() { state.trips.push(demoTrip()); commit(); },
+      'trip-new': () => tripForm(),
+      'trip-edit': (_, t) => tripForm(t),
+      'trip-share': (_, t) => shareTripDialog(t),
+      'trip-delete': (el) => deleteTrip(byId(state.trips, el.dataset.id)),
+      'trip-send': () => share(tripExport()),
+      'trip-download': () => download(tripExport()),
+      'all-send': () => share(exportData(state.trips, 'backup')),
+      'all-download': () => download(exportData(state.trips, 'backup')),
+      'booking-new': (el, t) => bookingForm(t, null, el.dataset.type),
+      'booking-edit': (el, t) => bookingForm(t, byId(t.bookings, el.dataset.id)),
+      'activity-new': (el, t) => activityForm(t, null, el.dataset.date),
+      'activity-edit': (el, t) => activityForm(t, byId(t.activities, el.dataset.id)),
+      'day-jump': (el) => document.getElementById('tag-' + el.dataset.date).scrollIntoView(),
+      'cat-new': (_, t) => categoryForm(t),
+      'cat-edit': (el, t) => categoryForm(t, byId(t.packing, el.dataset.id)),
+      'pack-delete': (el, t) => removeWithUndo('Eintrag entfernt', () => t.packing.forEach((c) => { c.items = c.items.filter((i) => i.id !== el.dataset.id); })),
+      'expense-new': (_, t) => expenseForm(t),
+      'expense-edit': (el, t) => expenseForm(t, byId(t.expenses, el.dataset.id)),
+      'budget-edit': (_, t) => budgetForm(t),
+      'dialog-close': closeDialog,
+      'dialog-delete': () => { const run = onDialogDelete; closeDialog(); run(); },
+      async copy(el) {
+        try {
+          await navigator.clipboard.writeText(el.dataset.text);
+          toast('Buchungscode kopiert');
+        } catch {
+          toast(`Kopieren nicht möglich. Code: ${el.dataset.text}`);
+        }
+      }
+    };
+
+    document.addEventListener('click', (event) => {
+      const el = event.target.closest('[data-action]');
+      if (!el) return;
+      if (el.tagName === 'A') event.preventDefault();
+      actions[el.dataset.action](el, route().trip);
+    });
+
+    document.addEventListener('submit', (event) => {
+      const form = event.target;
+      event.preventDefault();
+      const data = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
+      const t = route().trip;
+      if (form.dataset.submit === 'pack-add' && data.name) {
+        byId(t.packing, form.dataset.id).items.push({ id: uid(), name: data.name, done: false });
+        commit();
+        document.getElementById('pn-' + form.dataset.id).focus();
+      } else if (form.dataset.submit === 'rate') {
+        const rate = parseNum(data.rate, true);
+        if (!(rate > 0)) { toast('Bitte gib einen Kurs größer als 0 ein.'); return; }
+        t.rate = rate;
+        if (commit()) toast('Kurs übernommen');
+      } else if (form.dataset.submit === 'dialog' && onDialogSubmit) {
+        const problem = onDialogSubmit(data);
+        if (problem) {
+          const box = $('.form-error', form);
+          box.textContent = problem[0];
+          box.hidden = false;
+          form.elements[problem[1]].focus();
+          box.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    });
+
+    document.addEventListener('change', (event) => {
+      const el = event.target;
+      const t = route().trip;
+      if (el.id === 'import-file') {
+        if (el.files[0]) importFile(el.files[0]);
+        el.value = '';
+      } else if (el.dataset.change === 'activity-toggle') {
+        byId(t.activities, el.id.slice(2)).done = el.checked;
+        commit();
+      } else if (el.dataset.change === 'pack-toggle') {
+        byId(t.packing.flatMap((c) => c.items), el.id.slice(2)).done = el.checked;
+        commit();
+      } else if (el.name === 'type' && el.closest('[data-booking-form]')) {
+        syncBookingForm();
+      } else if (el.closest('[data-trip-form]')) {
+        const f = el.form.elements;
+        el.dataset.touched = '1';
+        if (el.name === 'start' && el.value && (!f.end.value || f.end.value < el.value)) f.end.value = el.value;
+        if (el.name === 'destination' && el.closest('[data-trip-form="new"]')) {
+          const hit = PLACES.find(([re]) => re.test(el.value.toLowerCase()));
+          if (hit && !f.timezone.dataset.touched) f.timezone.value = hit[1];
+          if (hit && !f.currency.dataset.touched) f.currency.value = hit[2];
+        }
+      }
+    });
+
+    window.addEventListener('hashchange', () => { closeDialog(); render(); });
+    /* Änderungen aus einem zweiten offenen Tab übernehmen */
+    window.addEventListener('storage', (event) => {
+      if (event.key !== STORE_KEY || event.newValue === null) return;
+      closeDialog();
+      load();
+      render();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+
+    load();
+    render();
+    setInterval(tick, 1000);
+
+    /* Offline-Betrieb und Schutz vor automatischem Löschen, wo der Browser es anbietet */
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('app.js').catch(() => {});
+    }
+    navigator.storage?.persist?.().catch(() => {});
+  })();
+}

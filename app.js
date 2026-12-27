@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v2';
+  const CACHE = 'reiseplaner-v3';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -62,7 +62,7 @@ if (typeof window === 'undefined') {
   (() => {
     const STORE_KEY = 'reiseplaner.data';
     const THEME_KEY = 'reiseplaner.theme';
-    const DATA_VERSION = 2;
+    const DATA_VERSION = 3;
     const MAX_DAYS = 366;
 
     /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
@@ -93,7 +93,18 @@ if (typeof window === 'undefined') {
       'life-buoy': '<circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/>',
       'phone': '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
       'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-      'circle-alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>'
+      'circle-alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+      'star': '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"/>',
+      'sparkles': '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/>',
+      'calendar-plus': '<path d="M16 18h6"/><path d="M16 2v3"/><path d="M19 15v6"/><path d="M21 11.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.3"/><path d="M3 9h18"/><path d="M8 2v3"/>',
+      'utensils': '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2zm0 0v7"/>',
+      'coffee': '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
+      'landmark': '<path d="M10 18v-7"/><path d="M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z"/><path d="M14 18v-7"/><path d="M18 18v-7"/><path d="M3 22h18"/><path d="M6 18v-7"/>',
+      'mountain': '<path d="M9.895 2.553a1 1 0 0 0-1.777-.021l-.061.135-6 17A1 1 0 0 0 3 21h18a1 1 0 0 0 .942-1.336l-5-14a1 1 0 0 0-1.717-.296l-1.208 1.993a1 1 0 0 1-1.752-.067z"/>',
+      'umbrella': '<path d="M12 13v7a2 2 0 0 0 4 0"/><path d="M12 2v2"/><path d="M20.992 13a1 1 0 0 0 .97-1.274 10.284 10.284 0 0 0-19.923 0A1 1 0 0 0 3 13z"/>',
+      'martini': '<path d="M12 12 4.207 4.207A.707.707 0 0 1 4.707 3h14.586a.707.707 0 0 1 .5 1.207z"/><path d="M12 12v10"/><path d="M7 22h10"/>',
+      'shopping-cart': '<path d="m2.05 2.05 1.099-.028a1 1 0 0 1 1.008.815l2.69 14.347A1 1 0 0 0 7.83 18H18"/><path d="M4.563 5h16.435a1 1 0 0 1 .981 1.204l-1.026 6.226A2 2 0 0 1 18.962 14H6.25"/><circle cx="18" cy="20" r="2"/><circle cx="8" cy="20" r="2"/>',
+      'pill': '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7"/><path d="m8.5 8.5 7 7"/>'
     };
 
     const COLORS = { petrol: 'Petrol', koralle: 'Koralle', indigo: 'Indigo', moos: 'Moosgrün', pflaume: 'Pflaume', ocker: 'Ocker' };
@@ -103,7 +114,8 @@ if (typeof window === 'undefined') {
       { id: 'tagesplan', label: 'Tagesplan', icon: 'calendar-days' },
       { id: 'packliste', label: 'Packliste', icon: 'luggage' },
       { id: 'budget', label: 'Budget', icon: 'wallet' },
-      { id: 'anreise', label: 'Anreise & Notfall', icon: 'life-buoy' }
+      { id: 'anreise', label: 'Anreise & Notfall', icon: 'life-buoy' },
+      { id: 'entdecken', label: 'Entdecken', more: ' & Highlights', icon: 'star' }
     ];
 
     const BOOKING_TYPES = {
@@ -115,6 +127,32 @@ if (typeof window === 'undefined') {
     };
 
     const EXPENSE_CATS = ['Unterkunft', 'Transport', 'Essen & Trinken', 'Aktivitäten', 'Einkäufe', 'Sonstiges'];
+
+    /* Kategorien der Merkliste. "match" ordnet abweichende Bezeichnungen aus importierten Tipps zu
+       (der erste Treffer gilt, daher stehen die eindeutigeren Begriffe vorn). */
+    const TIP_CATS = {
+      view: { label: 'Aussicht & Strand', icon: 'mountain', match: /aussicht|strand|beach|view|natur|park|wander/i },
+      bar: { label: 'Bar & Nightlife', icon: 'martini', match: /\bbars?\b|rooftop|nightlife|nachtleben|club|kneipe|pub\b/i },
+      cafe: { label: 'Café & Frühstück', icon: 'coffee', match: /caf[eé]|kaffee|coffee|frühstück|breakfast|brunch|bäckerei|bakery/i },
+      food: { label: 'Restaurant', icon: 'utensils', match: /restaurant|essen|food|street ?food|imbiss|lokal/i },
+      sight: { label: 'Sehenswürdigkeit', icon: 'landmark', match: /sehensw|sight|attraktion|attraction|museum|tempel|temple|kultur|culture|aktivit|activit/i },
+      shop: { label: 'Einkaufen', icon: 'shopping-cart', match: /einkauf|shop|markt|market|apothek|pharma/i },
+      other: { label: 'Sonstiges', icon: 'map-pin', match: /^$/ }
+    };
+    const TIP_ORDER = ['sight', 'view', 'food', 'cafe', 'bar', 'shop', 'other'];
+    const PRICES = ['€', '€€', '€€€'];
+
+    /* „Sofort entdecken“: Beschriftung, Icon, Suchbegriff für Google Maps */
+    const QUICK_SEARCHES = [
+      ['Top-Restaurants', 'utensils', 'Top Restaurants'],
+      ['Cafés & Frühstück', 'coffee', 'Café Frühstück'],
+      ['Sehenswürdigkeiten', 'landmark', 'Sehenswürdigkeiten'],
+      ['Aussichtspunkte', 'mountain', 'Aussichtspunkte'],
+      ['Strände', 'umbrella', 'Strände'],
+      ['Bars & Nightlife', 'martini', 'Bars und Nachtleben'],
+      ['Supermärkte', 'shopping-cart', 'Supermärkte'],
+      ['Apotheken', 'pill', 'Apotheken']
+    ];
 
     const CURRENCIES = ['EUR', 'CHF', 'USD', 'GBP', 'AED', 'ARS', 'AUD', 'BGN', 'BRL', 'CAD', 'CLP', 'CNY', 'COP', 'CRC', 'CZK', 'DKK', 'EGP', 'GEL', 'HKD', 'HUF', 'IDR', 'ILS', 'INR', 'ISK', 'JPY', 'KES', 'KRW', 'LKR', 'MAD', 'MXN', 'MYR', 'NAD', 'NOK', 'NPR', 'NZD', 'PEN', 'PHP', 'PLN', 'RON', 'RSD', 'SEK', 'SGD', 'THB', 'TND', 'TRY', 'TWD', 'TZS', 'VND', 'ZAR'];
 
@@ -322,7 +360,20 @@ if (typeof window === 'undefined') {
           title: text(a.title),
           place: text(a.place, 300),
           note: text(a.note, 1000),
-          done: a.done === true
+          done: a.done === true,
+          /* Nur bei Einträgen aus der Merkliste: Maps-Link und zugehöriger Tipp */
+          url: webUrl(a.url),
+          tip: text(a.tip, 40)
+        })),
+        tips: list(t.tips).filter((x) => text(x.name)).map((x) => ({
+          id: safeId(x.id),
+          name: text(x.name),
+          category: Object.hasOwn(TIP_CATS, x.category) ? x.category : 'other',
+          place: text(x.place, 300),
+          note: text(x.note, 1000),
+          price: PRICES.includes(x.price) ? x.price : '',
+          url: webUrl(x.url),
+          visited: x.visited === true
         })),
         packing: list(t.packing).map((c) => ({
           id: safeId(c.id),
@@ -427,7 +478,11 @@ if (typeof window === 'undefined') {
         ],
         transfer: { airport: 'HND', terminal: 'Terminal 3', time: d(1) + 'T09:55', provider: 'Flughafenbus (Beispiel)', code: 'BUS-DEMO', note: 'Treffpunkt: Ankunftshalle, Bussteig 6. Tickets am Schalter gegenüber vom Ausgang.' },
         hotel: { name: 'Beispielhotel Asakusa', address: 'Asakusa, Taito, Tokio', localAddress: '東京都台東区浅草' },
-        emergency: { number: '110 / 119', policy: 'DEMO-000000' }
+        emergency: { number: '110 / 119', policy: 'DEMO-000000' },
+        tips: [
+          { name: 'Tokyo Metropolitan Government Building', category: 'view', place: 'Shinjuku, Tokio', note: 'Aussichtsplattform mit Blick über die Stadt' },
+          { name: 'Nishiki-Markt', category: 'food', place: 'Nakagyo, Kyoto', note: 'Zum Probieren an vielen kleinen Ständen', price: '€€' }
+        ]
       });
     }
 
@@ -515,9 +570,9 @@ if (typeof window === 'undefined') {
 
       $('#shell').classList.toggle('has-tabs', !!trip);
       $('#tabs').hidden = !trip;
-      $('#tabs').innerHTML = trip ? html`${TABS.map((x) => html`<a href="#/reise/${trip.id}/${x.id}"${x.id === tab ? new Safe(' aria-current="page"') : ''}>${icon(x.icon)}<span>${x.label}</span></a>`)}` : '';
+      $('#tabs').innerHTML = trip ? html`${TABS.map((x) => html`<a href="#/reise/${trip.id}/${x.id}"${x.id === tab ? new Safe(' aria-current="page"') : ''}>${icon(x.icon)}<span>${x.label}${x.more ? html`<span class="tab-more">${x.more}</span>` : ''}</span></a>`)}` : '';
 
-      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget, anreise: viewArrival };
+      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget, anreise: viewArrival, entdecken: viewDiscover };
       $('#main').innerHTML = html`
         ${storageProblem ? html`<div class="notice" role="alert">${icon('circle-alert')}<p>${storageProblem}</p></div>` : ''}
         ${trip ? views[tab](trip) : viewHome()}`;
@@ -698,7 +753,7 @@ if (typeof window === 'undefined') {
           <div class="list-body">
             <h3>${a.title}</h3>
             ${withDate ? html`<p>${fmtDate(a.date)}</p>` : ''}
-            ${a.place ? html`<p><a href="${mapsUrl(a.place)}" target="_blank" rel="noopener noreferrer">${a.place}</a></p>` : ''}
+            ${a.place ? html`<p><a href="${a.url || mapsUrl(a.place)}" target="_blank" rel="noopener noreferrer">${a.place}</a></p>` : ''}
             ${a.note ? html`<p>${a.note}</p>` : ''}
           </div>
           <button class="icon-btn" id="ae-${a.id}" data-action="activity-edit" data-id="${a.id}" aria-label="${a.title} bearbeiten">${icon('pencil')}</button>
@@ -891,6 +946,158 @@ if (typeof window === 'undefined') {
             </form>
           </section>
         </div>`;
+    }
+
+    /* --- Tab „Entdecken & Highlights“ ---------------------------------------- */
+    /* „Tokio & Kyoto, Japan“ wird zu „Tokio, Japan“ und „Kyoto, Japan“, denn
+       Google Maps findet mit zwei Städten in einer Suche nichts Brauchbares. */
+    function searchPlaces(destination) {
+      const parts = destination.split(/\s*[&/+|]\s*|\s+und\s+/i).map((p) => p.trim()).filter(Boolean);
+      if (parts.length < 2) return [destination];
+      const country = (parts.at(-1).match(/,\s*([^,]+)$/) || [])[1];
+      return [...new Set(parts.map((p) => (country && !p.includes(',') ? `${p}, ${country}` : p)))];
+    }
+    /* Zuletzt gewählter Ort je Reise und der noch nicht importierte Text, beides nur bis zum Schließen */
+    const chosenPlace = {};
+    const jsonDraft = {};
+
+    /* Ohne Ortsangabe wird im Reiseziel gesucht, bei mehreren Städten nur im gemeinsamen Land */
+    const tipSpot = (t, tip) => {
+      const area = searchPlaces(t.destination).length > 1 ? (t.destination.match(/,\s*([^,]+)$/) || [])[1] : t.destination;
+      return [tip.name, tip.place || area].filter(Boolean).join(', ');
+    };
+    const currentPlace = (t) => {
+      const places = searchPlaces(t.destination);
+      return places.includes(chosenPlace[t.id]) ? chosenPlace[t.id] : places[0];
+    };
+    const isGoogleLink = (url) => /(^|\.)google\.[a-z.]+$|(^|\.)goo\.gl$/.test(new URL(url).hostname);
+
+    function viewDiscover(t) {
+      const places = searchPlaces(t.destination);
+      const place = currentPlace(t);
+      const visited = t.tips.filter((x) => x.visited).length;
+      return html`
+        <div class="page-head">
+          <h1>Entdecken & Highlights</h1>
+          ${t.tips.length ? html`<p class="muted num">${visited} von ${t.tips.length} besucht</p>` : ''}
+        </div>
+        <section>
+          <h2>Sofort entdecken</h2>
+          <p class="muted wrap-any">Öffnet die passende Suche in Google Maps für ${place}.</p>
+          ${places.length > 1 ? html`<div class="row places" role="group" aria-label="Ort für die Suche">${places.map((p, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${p}" aria-pressed="${p === place}">${p.split(',')[0]}</button>`)}</div>` : ''}
+          <div class="quick">${QUICK_SEARCHES.map(([label, name, query]) => html`<a href="${mapsUrl(`${query} in ${place}`)}" target="_blank" rel="noopener noreferrer">${icon(name)}<span>${label}</span></a>`)}</div>
+        </section>
+        <section class="section">
+          <div class="section-head"><h2>Merkliste</h2><button class="btn primary" id="tip-new" data-action="tip-new">${icon('plus')} Eintrag</button></div>
+          ${t.tips.length ? TIP_ORDER.map((cat) => {
+            const tips = t.tips.filter((x) => x.category === cat);
+            return tips.length ? html`<h3 class="tip-cat">${icon(TIP_CATS[cat].icon)} ${TIP_CATS[cat].label}</h3><ul class="list">${tips.map((x) => tipRow(t, x))}</ul>` : '';
+          }) : html`<p class="empty">Noch nichts gemerkt. Trage deine Geheimtipps ein oder hol dir unten Empfehlungen von Claude.</p>`}
+        </section>
+        <section class="section panel ai">
+          <h2>Tipps von Claude holen</h2>
+          <p class="muted">Kopiere den Prompt, schicke ihn an Claude und füge die Antwort hier ein.</p>
+          <button class="btn" id="prompt-copy" data-action="prompt-copy">${icon('sparkles')} Prompt für Empfehlungen kopieren</button>
+          <form data-submit="tips-import">
+            <label class="field"><span>Tipps als JSON importieren</span>
+              <textarea id="tips-json" name="json" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Antwort von Claude hier einfügen">${jsonDraft[t.id] || ''}</textarea></label>
+            <p class="form-error" id="tips-error" role="alert" hidden></p>
+            <button class="btn" id="tips-import">${icon('download')} In Merkliste eintragen</button>
+          </form>
+        </section>`;
+    }
+
+    function tipRow(t, x) {
+      const planned = t.activities.filter((a) => a.tip === x.id).sort((a, b) => a.date.localeCompare(b.date));
+      return html`
+        <li class="${x.visited ? 'done' : ''}">
+          <div class="list-body tip">
+            <h3>${x.name}</h3>
+            ${x.place || x.price ? html`<p>${x.price ? html`<b class="price">${x.price}</b>` : ''}${x.price && x.place ? ' · ' : ''}${x.place}</p>` : ''}
+            ${x.note ? html`<p>${x.note}</p>` : ''}
+            ${planned.length ? html`<p class="planned">${icon('calendar-days')}<span>Im Tagesplan: ${planned.map((a) => fmt(a.date, { weekday: 'short', day: 'numeric', month: 'short' })).join(', ')}</span></p>` : ''}
+            <div class="tip-actions">
+              <label class="visited">${checkbox('t-' + x.id, x.visited, 'tip-toggle', `${x.name} besucht`)}<span aria-hidden="true">Besucht</span></label>
+              <button class="btn" id="tp-${x.id}" data-action="tip-plan" data-id="${x.id}" aria-label="${x.name} in Tagesplan übernehmen">${icon('calendar-plus')} In Tagesplan übernehmen</button>
+              <a class="btn" href="${x.url || mapsUrl(tipSpot(t, x))}" target="_blank" rel="noopener noreferrer">${icon('map-pin')} ${!x.url || isGoogleLink(x.url) ? 'Google Maps' : 'Link öffnen'}</a>
+            </div>
+          </div>
+          <button class="icon-btn" id="te-${x.id}" data-action="tip-edit" data-id="${x.id}" aria-label="${x.name} bearbeiten">${icon('pencil')}</button>
+        </li>`;
+    }
+
+    function tipsPrompt(t) {
+      const month = (d) => fmt(d, { month: 'long', year: 'numeric' });
+      const when = month(t.start) === month(t.end) ? month(t.start) : `${month(t.start)} bis ${month(t.end)}`;
+      const known = t.tips.slice(0, 60).map((x) => x.name);
+      const example = { name: 'Name des Ortes', kategorie: 'Restaurant', ort: 'Stadtteil, Stadt', notiz: 'Warum es sich lohnt', preisniveau: '€€' };
+      return `Ich plane eine Reise nach ${t.destination} (Reisezeit: ${when}). Empfiehl mir genau 10 Highlights: eine gute Mischung aus bekannten Orten und echten Geheimtipps, verteilt auf verschiedene Kategorien.
+
+Antworte ausschließlich mit einem gültigen JSON-Array ohne weiteren Text. Jeder Eintrag hat genau diese Felder:
+- "name": Name des Ortes, so wie er in Google Maps zu finden ist
+- "kategorie": genau einer dieser Werte: ${TIP_ORDER.map((c) => `"${TIP_CATS[c].label}"`).join(', ')}
+- "ort": Stadtteil und Stadt
+- "notiz": ein bis zwei kurze Sätze auf Deutsch, warum es sich lohnt, gern mit praktischem Tipp
+- "preisniveau": "€", "€€" oder "€€€", bei kostenlosen Orten ""
+
+Nenne nur Orte, bei denen du sicher bist, dass es sie gibt.${known.length ? `\nDiese Orte habe ich schon, bitte nicht noch einmal nennen: ${known.join('; ')}` : ''}
+
+Beispiel für das Format:
+${JSON.stringify([example], null, 2)}`;
+    }
+
+    /* Liest die Antwort einer KI: auch mit Text drumherum, in einem Codeblock,
+       mit typografischen Anführungszeichen oder überzähligen Kommas. */
+    function parseTips(raw) {
+      const from = raw.search(/\[\s*[{"“„]/);
+      const cut = from >= 0 && raw.lastIndexOf(']') > from ? raw.slice(from, raw.lastIndexOf(']') + 1) : raw;
+      const repair = (s) => s.replace(/,(\s*[\]}])/g, '$1');
+      let data;
+      for (const s of [raw, cut, repair(cut), repair(cut.replace(/[“”„]/g, '"'))]) {
+        try { data = JSON.parse(s); break; } catch { /* nächste Variante versuchen */ }
+      }
+      if (data && !Array.isArray(data)) data = Object.values(data).find(Array.isArray) || [data];
+      if (!Array.isArray(data)) return null;
+      return data.map((entry) => {
+        const item = typeof entry === 'string' ? { name: entry } : obj(entry);
+        const keys = Object.fromEntries(Object.entries(item).map(([k, v]) => [k.toLowerCase().replace(/[^a-z]/g, ''), v]));
+        const pick = (...names) => names.map((n) => text(keys[n], 2000)).find(Boolean) || '';
+        const cat = pick('kategorie', 'category', 'typ', 'type');
+        const price = pick('preisniveau', 'preis', 'pricelevel', 'price');
+        const level = /^[1-4]$/.test(price) ? Number(price) : /\d/.test(price) ? 0 : (price.match(/[€$]+/) || [''])[0].length;
+        return {
+          name: pick('name', 'titel', 'title'),
+          category: TIP_ORDER.find((c) => c === cat || TIP_CATS[c].label.toLowerCase() === cat.toLowerCase()) || Object.keys(TIP_CATS).find((c) => cat && TIP_CATS[c].match.test(cat)) || 'other',
+          place: pick('ort', 'place', 'adresse', 'address', 'stadtteil', 'stadt', 'location'),
+          note: pick('notiz', 'note', 'beschreibung', 'description', 'tipp'),
+          price: level ? PRICES[Math.min(level, 3) - 1] : '',
+          url: pick('mapslink', 'googlemapslink', 'googlemaps', 'mapsurl', 'maps', 'link', 'url')
+        };
+      }).filter((x) => x.name);
+    }
+
+    function importTips(t, raw) {
+      const fail = (message) => {
+        const box = $('#tips-error');
+        box.textContent = message;
+        box.hidden = false;
+        $('#tips-json').focus();
+      };
+      if (!raw) return fail('Füge zuerst die Antwort von Claude ein.');
+      const found = parseTips(raw);
+      if (!found) return fail('Das ist kein lesbares JSON. Kopiere die Antwort vollständig, von der ersten [ bis zur letzten ] Klammer.');
+      if (!found.length) return fail('Darin stehen keine Tipps. Jeder Eintrag braucht mindestens einen "name".');
+      const names = new Set(t.tips.map((x) => x.name.toLowerCase()));
+      const fresh = found.filter((x) => {
+        const key = text(x.name).toLowerCase();
+        return !names.has(key) && names.add(key);
+      });
+      if (!fresh.length) return fail('Alle diese Tipps stehen schon auf deiner Merkliste.');
+      const skipped = found.length - fresh.length;
+      jsonDraft[t.id] = '';
+      removeWithUndo(`${plural(fresh.length, 'Tipp', 'Tipps')} eingetragen${skipped ? `, ${skipped} doppelt` : ''}`, () => {
+        t.tips.push(...normalizeTrip({ ...t, tips: fresh }).tips);
+      });
     }
 
     /* --- Uhr am Zielort ------------------------------------------------------ */
@@ -1111,11 +1318,12 @@ if (typeof window === 'undefined') {
       form.elements.title.placeholder = type.hint;
     }
 
-    function activityForm(t, a, date) {
-      const v = a || { date, time: '', title: '', place: '', note: '' };
+    /* preset: Vorgaben aus der Merkliste (title, place, note, url, tip) */
+    function activityForm(t, a, date, preset) {
+      const v = a || { date, time: '', title: '', place: '', note: '', ...preset };
       openDialog({
-        title: a ? 'Aktivität bearbeiten' : 'Neue Aktivität',
-        submit: 'Speichern',
+        title: a ? 'Aktivität bearbeiten' : preset ? 'In Tagesplan übernehmen' : 'Neue Aktivität',
+        submit: preset ? 'Übernehmen' : 'Speichern',
         body: html`<div class="fields">
           ${field('Was hast du vor?', 'title', v.title, { placeholder: 'z. B. Altstadt erkunden' })}
           ${field('Tag', 'date', v.date, { type: 'date', half: true, min: t.start, max: t.end })}
@@ -1126,9 +1334,11 @@ if (typeof window === 'undefined') {
         onSubmit(f) {
           if (!f.title) return ['Bitte gib der Aktivität einen Namen.', 'title'];
           if (!isDate(f.date) || f.date < t.start || f.date > t.end) return [`Bitte wähle einen Tag zwischen ${fmtDate(t.start)} und ${fmtDate(t.end)}.`, 'date'];
-          if (a) Object.assign(a, f); else t.activities.push({ id: uid(), ...f, done: false });
+          /* Der gespeicherte Maps-Link gilt nur, solange der Ort derselbe bleibt */
+          const url = f.place === v.place ? v.url || '' : '';
+          if (a) Object.assign(a, f, { url }); else t.activities.push({ id: uid(), ...f, done: false, url, tip: v.tip || '' });
           closeDialog();
-          commit();
+          if (commit() && preset) toast(`Im Tagesplan am ${fmt(f.date, { weekday: 'long', day: 'numeric', month: 'long' })}`);
         },
         onDelete: a && (() => removeWithUndo('Aktivität gelöscht', () => { t.activities = t.activities.filter((x) => x !== a); }))
       });
@@ -1218,12 +1428,37 @@ if (typeof window === 'undefined') {
       });
     }
 
+    function tipForm(t, x) {
+      const v = x || { name: '', category: 'sight', place: searchPlaces(t.destination).length > 1 ? currentPlace(t) : '', note: '', price: '', url: '' };
+      openDialog({
+        title: x ? 'Eintrag bearbeiten' : 'Neuer Eintrag',
+        submit: 'Speichern',
+        body: html`<div class="fields">
+          ${field('Name', 'name', v.name, { placeholder: 'z. B. Ramen-Bar am Bahnhof' })}
+          ${select('Kategorie', 'category', TIP_ORDER.map((c) => option(c, TIP_CATS[c].label, v.category)), { half: true })}
+          ${select('Preisniveau', 'price', [option('', 'Keine Angabe', v.price), ...PRICES.map((p) => option(p, p, v.price))], { half: true })}
+          ${area('Notiz (optional)', 'note', v.note)}
+          ${field('Ort (optional)', 'place', v.place, { maxlength: 300, placeholder: 'z. B. Stadtteil, Stadt' })}
+          ${field('Maps-Link (optional)', 'url', v.url, { type: 'url', maxlength: 2000, placeholder: 'https://maps.app.goo.gl/…', hint: 'Ohne Link sucht die App in Google Maps nach Name und Ort.' })}
+        </div>`,
+        onSubmit(f) {
+          if (!f.name) return ['Bitte gib einen Namen ein.', 'name'];
+          const url = webUrl(f.url);
+          if (f.url && !url) return ['Bitte füge einen gültigen Link ein, der mit https:// beginnt.', 'url'];
+          if (x) Object.assign(x, f, { url }); else t.tips.push({ id: uid(), ...f, url, visited: false });
+          closeDialog();
+          commit();
+        },
+        onDelete: x && (() => removeWithUndo('Eintrag gelöscht', () => { t.tips = t.tips.filter((y) => y !== x); }))
+      });
+    }
+
     function deleteTrip(t) {
       openDialog({
         title: 'Reise löschen?',
         submit: 'Reise löschen',
         danger: true,
-        body: html`<p>„${tripName(t)}“ wird mit Tagesplan, Packliste, Buchungen und Ausgaben von diesem Gerät gelöscht.</p>`,
+        body: html`<p>„${tripName(t)}“ wird mit Tagesplan, Merkliste, Packliste, Buchungen und Ausgaben von diesem Gerät gelöscht.</p>`,
         onSubmit() {
           closeDialog();
           removeWithUndo('Reise gelöscht', () => { state.trips = state.trips.filter((x) => x.id !== t.id); });
@@ -1411,6 +1646,27 @@ if (typeof window === 'undefined') {
       'doc-new': (_, t) => docForm(t),
       'doc-edit': (el, t) => docForm(t, byId(t.docs, el.dataset.id)),
       'check-delete': (el, t) => removeWithUndo('Punkt entfernt', () => { t.checklist = t.checklist.filter((i) => i.id !== el.dataset.id); }),
+      place(el, t) { chosenPlace[t.id] = el.dataset.place; render(); },
+      'tip-new': (_, t) => tipForm(t),
+      'tip-edit': (el, t) => tipForm(t, byId(t.tips, el.dataset.id)),
+      'tip-plan'(el, t) {
+        const x = byId(t.tips, el.dataset.id);
+        activityForm(t, null, phase(t) === 'now' ? today() : t.start, { title: x.name, place: tipSpot(t, x).slice(0, 300), note: x.note, url: x.url, tip: x.id });
+      },
+      async 'prompt-copy'(_, t) {
+        const prompt = tipsPrompt(t);
+        try {
+          await navigator.clipboard.writeText(prompt);
+          toast('Prompt kopiert. Füge ihn jetzt bei Claude ein.');
+        } catch {
+          openDialog({
+            title: 'Prompt kopieren',
+            cancel: 'Schließen',
+            body: html`<p>Automatisches Kopieren geht hier nicht. Markiere den Text und kopiere ihn von Hand.</p><textarea class="prompt" readonly aria-label="Prompt">${prompt}</textarea>`
+          });
+          $('.prompt', dialog).select();
+        }
+      },
       'dialog-close': closeDialog,
       'dialog-delete': () => { const run = onDialogDelete; closeDialog(); run(); },
       async copy(el) {
@@ -1443,6 +1699,8 @@ if (typeof window === 'undefined') {
         t.checklist.push({ id: uid(), name: data.name, done: false });
         commit();
         $('#check-new').focus();
+      } else if (form.dataset.submit === 'tips-import') {
+        importTips(t, data.json);
       } else if (form.dataset.submit === 'rate') {
         const rate = parseNum(data.rate, true);
         if (!(rate > 0)) { toast('Bitte gib einen Kurs größer als 0 ein.'); return; }
@@ -1464,6 +1722,7 @@ if (typeof window === 'undefined') {
     document.addEventListener('input', (event) => {
       const path = event.target.dataset.bind;
       const t = route().trip;
+      if (t && event.target.id === 'tips-json') { jsonDraft[t.id] = event.target.value; $('#tips-error').hidden = true; }
       if (!path || !t) return;
       const [group, key] = path.split('.');
       t[group][key] = event.target.value;
@@ -1483,6 +1742,9 @@ if (typeof window === 'undefined') {
         commit();
       } else if (el.dataset.change === 'pack-toggle') {
         byId(t.packing.flatMap((c) => c.items), el.id.slice(2)).done = el.checked;
+        commit();
+      } else if (el.dataset.change === 'tip-toggle') {
+        byId(t.tips, el.id.slice(2)).visited = el.checked;
         commit();
       } else if (el.dataset.change === 'check-toggle') {
         byId(t.checklist, el.id.slice(2)).done = el.checked;

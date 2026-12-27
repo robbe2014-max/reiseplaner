@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v1';
+  const CACHE = 'reiseplaner-v2';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -62,7 +62,7 @@ if (typeof window === 'undefined') {
   (() => {
     const STORE_KEY = 'reiseplaner.data';
     const THEME_KEY = 'reiseplaner.theme';
-    const DATA_VERSION = 1;
+    const DATA_VERSION = 2;
     const MAX_DAYS = 366;
 
     /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
@@ -90,6 +90,9 @@ if (typeof window === 'undefined') {
       'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
       'check': '<path d="M20 6 9 17l-5-5"/>',
       'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+      'life-buoy': '<circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/>',
+      'phone': '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+      'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
       'circle-alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>'
     };
 
@@ -99,7 +102,8 @@ if (typeof window === 'undefined') {
       { id: 'uebersicht', label: 'Übersicht', icon: 'compass' },
       { id: 'tagesplan', label: 'Tagesplan', icon: 'calendar-days' },
       { id: 'packliste', label: 'Packliste', icon: 'luggage' },
-      { id: 'budget', label: 'Budget', icon: 'wallet' }
+      { id: 'budget', label: 'Budget', icon: 'wallet' },
+      { id: 'anreise', label: 'Anreise & Notfall', icon: 'life-buoy' }
     ];
 
     const BOOKING_TYPES = {
@@ -179,6 +183,8 @@ if (typeof window === 'undefined') {
       ['Technik', ['Handy-Ladekabel', 'Powerbank', 'Reiseadapter', 'Kopfhörer']]
     ];
 
+    const CHECKLIST_TEMPLATE = ['Reisepass / Ausweis noch gültig?', 'Visum und Einreiseregeln prüfen', 'eSIM / Roaming einrichten', 'Reiseadapter einpacken', 'Online-Check-in erledigen', 'Tickets und PDFs offline speichern', 'Offline-Karte in Google Maps laden', 'Kreditkarte und etwas Bargeld bereitlegen'];
+
     /* --- HTML sicher zusammensetzen ----------------------------------------
        Werte in html`…` werden immer maskiert. So kann auch eine importierte
        Datei von Freunden keinen Code einschleusen. */
@@ -257,6 +263,26 @@ if (typeof window === 'undefined') {
     const safeId = (v) => (typeof v === 'string' && /^[a-z0-9-]{4,40}$/i.test(v) ? v : uid());
     const currency = (v, fallback) => (typeof v === 'string' && /^[A-Z]{3}$/.test(v) ? v : fallback);
 
+    const obj = (v) => (v && typeof v === 'object' ? v : {});
+    /* Nur http(s)-Adressen zulassen, "drive.google.com/…" wird ergänzt. Sonst ''. */
+    const webUrl = (v) => {
+      const s = text(v, 2000);
+      if (!s) return '';
+      try {
+        const u = new URL(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s) ? s : 'https://' + s);
+        return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : '';
+      } catch { return ''; }
+    };
+    const checkItems = (v) => list(v).filter((i) => text(i.name)).map((i) => ({ id: safeId(i.id), name: text(i.name), done: i.done === true }));
+
+    /* Felder im Tab „Anreise & Notfall“, die beim Tippen gespeichert werden: Höchstlängen */
+    const BOUND = {
+      transfer: { airport: 100, terminal: 60, time: 16, provider: 200, code: 60, note: 3000 },
+      hotel: { name: 200, address: 300, localAddress: 300, phone: 60 },
+      emergency: { number: 60, insuranceHotline: 60, policy: 100, abroadHotline: 60 }
+    };
+    const boundGroup = (group, v) => Object.fromEntries(Object.entries(BOUND[group]).map(([k, max]) => [k, text(obj(v)[k], max)]));
+
     /* Bringt jede Reise (auch aus fremden Dateien) in genau das Format der App.
        Gibt null zurück, wenn die Pflichtangaben fehlen. */
     function normalizeTrip(t) {
@@ -301,7 +327,7 @@ if (typeof window === 'undefined') {
         packing: list(t.packing).map((c) => ({
           id: safeId(c.id),
           name: text(c.name) || 'Kategorie',
-          items: list(c.items).filter((i) => text(i.name)).map((i) => ({ id: safeId(i.id), name: text(i.name), done: i.done === true }))
+          items: checkItems(c.items)
         })),
         expenses: list(t.expenses).map((e) => ({
           id: safeId(e.id),
@@ -310,7 +336,13 @@ if (typeof window === 'undefined') {
           category: EXPENSE_CATS.includes(e.category) ? e.category : 'Sonstiges',
           amount: number(e.amount),
           local: e.local === true
-        }))
+        })),
+        transfer: { ...boundGroup('transfer', t.transfer), time: isDateTime(obj(t.transfer).time) ? t.transfer.time : '' },
+        hotel: boundGroup('hotel', t.hotel),
+        emergency: boundGroup('emergency', t.emergency),
+        docs: list(t.docs).filter((d) => webUrl(d.url)).map((d) => ({ id: safeId(d.id), title: text(d.title) || 'Dokument', url: webUrl(d.url) })),
+        /* Reisen aus der ersten Version kennen die Checkliste noch nicht und bekommen die Vorlage */
+        checklist: checkItems(Array.isArray(t.checklist) ? t.checklist : CHECKLIST_TEMPLATE.map((name) => ({ name })))
       };
     }
 
@@ -392,7 +424,10 @@ if (typeof window === 'undefined') {
           { date: today(), title: 'Hin- und Rückflug', category: 'Transport', amount: 890, local: false },
           { date: today(), title: 'Anzahlung Hotel', category: 'Unterkunft', amount: 48000, local: true },
           { date: today(), title: 'Shinkansen-Tickets', category: 'Transport', amount: 14000, local: true }
-        ]
+        ],
+        transfer: { airport: 'HND', terminal: 'Terminal 3', time: d(1) + 'T09:55', provider: 'Flughafenbus (Beispiel)', code: 'BUS-DEMO', note: 'Treffpunkt: Ankunftshalle, Bussteig 6. Tickets am Schalter gegenüber vom Ausgang.' },
+        hotel: { name: 'Beispielhotel Asakusa', address: 'Asakusa, Taito, Tokio', localAddress: '東京都台東区浅草' },
+        emergency: { number: '110 / 119', policy: 'DEMO-000000' }
       });
     }
 
@@ -415,6 +450,22 @@ if (typeof window === 'undefined') {
       return n === 1 ? 'Morgen geht’s los' : `Noch ${n} Tage`;
     }
     const mapsUrl = (q) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+
+    const routeUrl = (from, to, mode) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}&travelmode=${mode}`;
+    const rome2rioUrl = (from, to) => 'https://www.rome2rio.com/s/' + [from, to].map((p) => encodeURIComponent(p.trim().replace(/[/\\\s,]+/g, '-'))).join('/');
+    /* „BKK“ oder „Frankfurt“ allein wäre mehrdeutig, daher „BKK Airport“ */
+    const airportQuery = (a) => (/airport|flughafen|a[eé]ro/i.test(a) ? a : `${a} Airport`);
+    /* Wählbare Nummer aus freiem Text: "+49 (0)89 123-45 (24h)" wird zu "+498912345" */
+    const dial = (v) => {
+      const s = v.replace(/\([^)]*[a-zäöü][^)]*\)/gi, '').replace(/(\+[\d\s]*)\(0\)/, '$1');
+      const m = s.match(/[+(]?\d[\d\s()/.-]*/);
+      return m ? m[0].replace(/[^\d+]/g, '') : '';
+    };
+    /* Im Notruffeld dürfen mehrere kurze Nummern stehen, z. B. "110 / 119" */
+    const emergencyNumbers = (v) => {
+      const parts = v.match(/\d+/g) || [];
+      return !v.includes('+') && parts.length > 1 && parts.every((x) => /^([1-9]\d{1,3}|000)$/.test(x)) ? parts : [dial(v)].filter(Boolean);
+    };
 
     /* Höhenlinien wie auf einer Wanderkarte, für jede Reise ein eigenes Muster */
     function contours(t) {
@@ -466,7 +517,7 @@ if (typeof window === 'undefined') {
       $('#tabs').hidden = !trip;
       $('#tabs').innerHTML = trip ? html`${TABS.map((x) => html`<a href="#/reise/${trip.id}/${x.id}"${x.id === tab ? new Safe(' aria-current="page"') : ''}>${icon(x.icon)}<span>${x.label}</span></a>`)}` : '';
 
-      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget };
+      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget, anreise: viewArrival };
       $('#main').innerHTML = html`
         ${storageProblem ? html`<div class="notice" role="alert">${icon('circle-alert')}<p>${storageProblem}</p></div>` : ''}
         ${trip ? views[tab](trip) : viewHome()}`;
@@ -736,6 +787,112 @@ if (typeof window === 'undefined') {
         </section>`;
     }
 
+    /* --- Tab „Anreise & Notfall“ --------------------------------------------- */
+    /* Eingabefeld, das jede Änderung sofort speichert (siehe input-Ereignis) */
+    const bound = (t, path, label, { half, hint, multiline, ...attrs } = {}) => {
+      const [group, key] = path.split('.');
+      const all = Object.entries({ id: 'f-' + path.replace('.', '-'), 'data-bind': path, maxlength: BOUND[group][key], autocomplete: 'off', ...attrs }).map(([k, v]) => html` ${k}="${v}"`);
+      return html`<label class="field${half ? ' half' : ''}"><span>${label}</span>
+        ${multiline ? html`<textarea${all}>${t[group][key]}</textarea>` : html`<input value="${t[group][key]}"${all}>`}
+        ${hint ? html`<small>${hint}</small>` : ''}</label>`;
+    };
+
+    function routeLinks(t) {
+      const { airport } = t.transfer;
+      const h = t.hotel;
+      const to = (h.address || h.localAddress || (h.name && `${h.name}, ${t.destination}`)).trim();
+      if (!airport.trim() || !to) return html`<p class="muted small">Trage den Ankunftsflughafen und unten die Hoteladresse ein, dann erscheinen hier die Routen-Links.</p>`;
+      const from = airportQuery(airport.trim());
+      const link = (url, name, label) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon(name)} ${label}</a>`;
+      return html`
+        <p class="wrap-any small muted">${airport} → ${h.name || to}</p>
+        <div class="row">
+          ${link(routeUrl(from, to, 'transit'), 'train-front', 'Bus & Bahn')}
+          ${link(routeUrl(from, to, 'driving'), 'car', 'Auto / Taxi')}
+          ${link(rome2rioUrl(from, to), 'compass', 'Rome2rio')}
+        </div>`;
+    }
+
+    function callButtons(t) {
+      const e = t.emergency;
+      const calls = [
+        ...emergencyNumbers(e.number).map((n) => ['Notruf ' + n, n, true]),
+        ['Krankenversicherung', dial(e.insuranceHotline)],
+        ['Auslands-Hotline', dial(e.abroadHotline)],
+        ['Hotel', dial(t.hotel.phone)]
+      ].filter(([, n]) => n);
+      return calls.length ? html`<div class="row calls">${calls.map(([label, n, sos]) => html`<a class="btn${sos ? ' danger solid' : ''}" href="tel:${n}">${icon('phone')} ${label}</a>`)}</div>` : '';
+    }
+
+    function viewArrival(t) {
+      const stays = t.bookings.filter((b) => b.type === 'stay' && b.address && b.address !== t.hotel.address).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
+      const flight = t.transfer.airport ? null : t.bookings.filter((b) => b.type === 'flight' && b.to).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'))[0];
+      const done = t.checklist.filter((i) => i.done).length;
+      return html`
+        <div class="page-head">
+          <h1>Anreise & Notfall</h1>
+          <button class="btn primary" id="taxi-open" data-action="taxi">${icon('car')} Taxi-Karte anzeigen</button>
+        </div>
+        <div id="calls">${callButtons(t)}</div>
+        <p class="muted small autosave">Eingaben werden sofort gespeichert und sind auch ohne Internet da.</p>
+        <div class="arrival-grid">
+          <section class="panel">
+            <h2>Transfer vom Flughafen</h2>
+            ${flight ? html`<div class="row take"><button class="btn" data-action="take-flight" data-id="${flight.id}">${icon('plane')} Aus „${flight.title}“ übernehmen</button></div>` : ''}
+            <div class="fields">
+              ${bound(t, 'transfer.airport', 'Ankunftsflughafen', { half: true, placeholder: 'z. B. BKK, FRA' })}
+              ${bound(t, 'transfer.terminal', 'Terminal', { half: true, placeholder: 'z. B. 1' })}
+              ${bound(t, 'transfer.time', 'Ankunftszeit (Ortszeit)', { type: 'datetime-local' })}
+              ${bound(t, 'transfer.provider', 'Transfer-Anbieter', { placeholder: 'z. B. Airport Rail Link, Shuttle' })}
+              ${bound(t, 'transfer.code', 'Buchungscode', { autocapitalize: 'characters', spellcheck: 'false' })}
+              ${bound(t, 'transfer.note', 'Notizen', { multiline: true, placeholder: 'z. B. Bussteig, Treffpunkt, Name des Fahrers' })}
+            </div>
+            <h3>Route zur Unterkunft</h3>
+            <div id="route-links">${routeLinks(t)}</div>
+          </section>
+          <section class="panel">
+            <h2>Hotel für die Taxi-Karte</h2>
+            ${stays.length ? html`<div class="row take">${stays.map((b) => html`<button class="btn" data-action="take-stay" data-id="${b.id}">${icon('bed-double')} „${b.title}“ übernehmen</button>`)}</div>` : ''}
+            <div class="fields">
+              ${bound(t, 'hotel.name', 'Name der Unterkunft')}
+              ${bound(t, 'hotel.address', 'Adresse', { multiline: true, class: 'low' })}
+              ${bound(t, 'hotel.localAddress', 'Adresse in Landessprache', { multiline: true, class: 'low', placeholder: 'z. B. 東京都台東区浅草', hint: 'Am besten von der Hotel-Website oder aus der Buchungsbestätigung kopieren.' })}
+              ${bound(t, 'hotel.phone', 'Telefonnummer', { type: 'tel', placeholder: 'mit Ländervorwahl, z. B. +66 …' })}
+            </div>
+          </section>
+          <section class="panel">
+            <h2>Notfall-Nummern</h2>
+            <div class="fields">
+              ${bound(t, 'emergency.number', 'Notrufnummer vor Ort', { placeholder: 'in der EU 112', hint: 'Mehrere Nummern mit Schrägstrich trennen, z. B. 110 / 119.' })}
+              ${bound(t, 'emergency.insuranceHotline', 'Reisekrankenversicherung: Hotline', { type: 'tel', placeholder: '+49 …' })}
+              ${bound(t, 'emergency.policy', 'Reisekrankenversicherung: Policennummer', { spellcheck: 'false' })}
+              ${bound(t, 'emergency.abroadHotline', 'Auslands-Hotline', { type: 'tel', placeholder: '+49 …', hint: 'Zum Beispiel Botschaft, Bank oder Kartensperrung.' })}
+            </div>
+          </section>
+          <section class="panel">
+            <div class="section-head"><h2>Dokumente & Tickets</h2><button class="btn" id="doc-new" data-action="doc-new">${icon('plus')} Link</button></div>
+            ${t.docs.length ? html`<ul class="docs">${t.docs.map((d) => html`
+              <li>
+                <a href="${d.url}" target="_blank" rel="noopener noreferrer">${icon('file-text')}<span>${d.title}</span></a>
+                <button class="icon-btn" id="d-${d.id}" data-action="doc-edit" data-id="${d.id}" aria-label="${d.title} bearbeiten">${icon('pencil')}</button>
+              </li>`)}</ul>` : html`<p class="muted">Noch keine Links. Füge zum Beispiel PDFs aus Google Drive hinzu.</p>`}
+            <p class="muted small doc-hint">Hier wird nur der Link gespeichert. Markiere wichtige PDFs in der Drive-App als „Offline verfügbar“.</p>
+          </section>
+          <section class="panel checklist">
+            <div class="section-head"><h2>Vor der Reise</h2><span class="muted num">${done} von ${t.checklist.length} erledigt</span></div>
+            <ul>${t.checklist.map((i) => html`
+              <li class="pack-item${i.done ? ' done' : ''}">
+                <label>${checkbox('c-' + i.id, i.done, 'check-toggle')}<span class="item-name">${i.name}</span></label>
+                <button class="icon-btn" data-action="check-delete" data-id="${i.id}" aria-label="${i.name} entfernen">${icon('x')}</button>
+              </li>`)}</ul>
+            <form class="pack-add" data-submit="check-add">
+              <input id="check-new" name="name" maxlength="200" placeholder="Punkt hinzufügen" aria-label="Neuer Punkt für die Checkliste" autocomplete="off" enterkeyhint="done">
+              <button class="icon-btn" aria-label="Punkt hinzufügen">${icon('plus')}</button>
+            </form>
+          </section>
+        </div>`;
+    }
+
     /* --- Uhr am Zielort ------------------------------------------------------ */
     function offsetMinutes(tz, date) {
       const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
@@ -802,7 +959,52 @@ if (typeof window === 'undefined') {
     dialog.addEventListener('close', () => {
       dialog.innerHTML = '';
       onDialogSubmit = onDialogDelete = null;
+      if (dialog.classList.contains('taxi')) {
+        dialog.classList.remove('taxi');
+        wakeLock?.release().catch(() => {});
+        wakeLock = null;
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      }
       if (openerId) document.getElementById(openerId)?.focus({ preventScroll: true });
+    });
+
+    /* Taxi-Karte: füllt den ganzen Bildschirm, immer schwarz auf weiß, Display bleibt an */
+    let wakeLock = null;
+    async function taxiCard(t) {
+      const h = t.hotel;
+      const [main, second] = [h.localAddress, h.address].map((s) => s.trim()).filter(Boolean);
+      if (!main) {
+        toast('Trage zuerst die Hoteladresse ein.');
+        $('#f-hotel-address').focus();
+        return;
+      }
+      openerId = 'taxi-open';
+      const size = (s, max) => new Safe(`style="font-size:clamp(1.75rem, ${max - (s.length > 35 ? 2.5 : 0) - (s.length > 80 ? 2 : 0)}vmin, 6rem)"`);
+      const phone = dial(h.phone);
+      /* Erst Vollbild, dann der Dialog: andersherum läge die Seite darüber. iPhones können kein echtes Vollbild. */
+      if (document.documentElement.requestFullscreen) {
+        await Promise.race([document.documentElement.requestFullscreen().catch(() => {}), new Promise((done) => setTimeout(done, 800))]);
+      }
+      if (dialog.open) return;
+      dialog.classList.add('taxi');
+      dialog.innerHTML = html`
+        <button type="button" class="taxi-close" data-action="dialog-close" aria-label="Taxi-Karte schließen">${icon('x')}</button>
+        <div class="taxi-body">
+          <h2 id="dialog-title">Please take me to this address:</h2>
+          ${h.name ? html`<p class="taxi-name">${h.name}</p>` : ''}
+          <p class="taxi-main" ${size(main, 12)}>${main}</p>
+          ${second ? html`<p class="taxi-second" ${size(second, 8)}>${second}</p>` : ''}
+          ${h.phone.trim() ? html`<p class="taxi-phone">${phone ? html`<a href="tel:${phone}">${icon('phone')} ${h.phone}</a>` : h.phone}</p>` : ''}
+        </div>`;
+      dialog.showModal();
+      dialog.scrollTop = 0;
+      try {
+        const lock = await navigator.wakeLock?.request('screen');
+        if (dialog.classList.contains('taxi')) wakeLock = lock; else lock?.release();
+      } catch { /* zum Beispiel im Energiesparmodus */ }
+    }
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && dialog.classList.contains('taxi')) closeDialog();
     });
 
     /* Formularbausteine */
@@ -996,6 +1198,26 @@ if (typeof window === 'undefined') {
       });
     }
 
+    function docForm(t, d) {
+      openDialog({
+        title: d ? 'Link bearbeiten' : 'Neuer Link',
+        submit: 'Speichern',
+        body: html`<div class="fields">
+          ${field('Bezeichnung', 'title', d ? d.title : '', { placeholder: 'z. B. Bordkarte Hinflug' })}
+          ${field('Link', 'url', d ? d.url : '', { type: 'url', maxlength: 2000, placeholder: 'https://drive.google.com/…', hint: 'In Google Drive: Datei teilen, dann „Link kopieren“.' })}
+        </div>`,
+        onSubmit(f) {
+          if (!f.title) return ['Bitte gib eine Bezeichnung ein.', 'title'];
+          const url = webUrl(f.url);
+          if (!url) return ['Bitte füge einen gültigen Link ein, der mit https:// beginnt.', 'url'];
+          if (d) Object.assign(d, { title: f.title, url }); else t.docs.push({ id: uid(), title: f.title, url });
+          closeDialog();
+          commit();
+        },
+        onDelete: d && (() => removeWithUndo('Link gelöscht', () => { t.docs = t.docs.filter((x) => x !== d); }))
+      });
+    }
+
     function deleteTrip(t) {
       openDialog({
         title: 'Reise löschen?',
@@ -1060,6 +1282,7 @@ if (typeof window === 'undefined') {
           <div class="choice">
             <label class="tick"><input type="checkbox" name="codes" checked><span>Buchungscodes mitschicken<br><span class="muted small">Für Freunde besser ausschalten. Mit Code und Nachname lassen sich viele Buchungen ändern.</span></span></label>
             <label class="tick"><input type="checkbox" name="expenses" checked><span>Budget und Ausgaben mitschicken</span></label>
+            <label class="tick"><input type="checkbox" name="personal" checked><span>Policennummer und Dokumenten-Links mitschicken<br><span class="muted small">Für Freunde besser ausschalten, wenn darin persönliche Daten stehen.</span></span></label>
           </div>
           ${shareButtons('trip')}`
       });
@@ -1069,8 +1292,9 @@ if (typeof window === 'undefined') {
     function tripExport() {
       const t = structuredClone(state.trips.find((x) => x.id === dialog.dataset.trip));
       const form = $('form', dialog);
-      if (!form.elements.codes.checked) t.bookings.forEach((b) => { b.code = ''; });
+      if (!form.elements.codes.checked) { t.bookings.forEach((b) => { b.code = ''; }); t.transfer.code = ''; }
       if (!form.elements.expenses.checked) { t.expenses = []; t.budget = 0; }
+      if (!form.elements.personal.checked) { t.docs = []; t.emergency.policy = ''; }
       return exportData([t], 'trip');
     }
 
@@ -1173,6 +1397,20 @@ if (typeof window === 'undefined') {
       'expense-new': (_, t) => expenseForm(t),
       'expense-edit': (el, t) => expenseForm(t, byId(t.expenses, el.dataset.id)),
       'budget-edit': (_, t) => budgetForm(t),
+      taxi: (_, t) => taxiCard(t),
+      'take-flight'(el, t) {
+        const b = byId(t.bookings, el.dataset.id);
+        const code = b.to.match(/\b[A-Z]{3}\b/);
+        removeWithUndo('Flug übernommen', () => Object.assign(t.transfer, { airport: (code ? code[0] : b.to).slice(0, BOUND.transfer.airport), time: b.end || t.transfer.time }));
+      },
+      'take-stay'(el, t) {
+        const b = byId(t.bookings, el.dataset.id);
+        /* Landessprache und Telefon gehören zum vorherigen Hotel */
+        removeWithUndo('Unterkunft übernommen', () => { t.hotel = { name: b.title, address: b.address, localAddress: '', phone: '' }; });
+      },
+      'doc-new': (_, t) => docForm(t),
+      'doc-edit': (el, t) => docForm(t, byId(t.docs, el.dataset.id)),
+      'check-delete': (el, t) => removeWithUndo('Punkt entfernt', () => { t.checklist = t.checklist.filter((i) => i.id !== el.dataset.id); }),
       'dialog-close': closeDialog,
       'dialog-delete': () => { const run = onDialogDelete; closeDialog(); run(); },
       async copy(el) {
@@ -1201,6 +1439,10 @@ if (typeof window === 'undefined') {
         byId(t.packing, form.dataset.id).items.push({ id: uid(), name: data.name, done: false });
         commit();
         document.getElementById('pn-' + form.dataset.id).focus();
+      } else if (form.dataset.submit === 'check-add' && data.name) {
+        t.checklist.push({ id: uid(), name: data.name, done: false });
+        commit();
+        $('#check-new').focus();
       } else if (form.dataset.submit === 'rate') {
         const rate = parseNum(data.rate, true);
         if (!(rate > 0)) { toast('Bitte gib einen Kurs größer als 0 ein.'); return; }
@@ -1218,6 +1460,18 @@ if (typeof window === 'undefined') {
       }
     });
 
+    /* Felder im Tab „Anreise & Notfall“ beim Tippen speichern, ohne die Seite neu zu zeichnen */
+    document.addEventListener('input', (event) => {
+      const path = event.target.dataset.bind;
+      const t = route().trip;
+      if (!path || !t) return;
+      const [group, key] = path.split('.');
+      t[group][key] = event.target.value;
+      save();
+      $('#route-links').innerHTML = routeLinks(t);
+      $('#calls').innerHTML = callButtons(t);
+    });
+
     document.addEventListener('change', (event) => {
       const el = event.target;
       const t = route().trip;
@@ -1229,6 +1483,9 @@ if (typeof window === 'undefined') {
         commit();
       } else if (el.dataset.change === 'pack-toggle') {
         byId(t.packing.flatMap((c) => c.items), el.id.slice(2)).done = el.checked;
+        commit();
+      } else if (el.dataset.change === 'check-toggle') {
+        byId(t.checklist, el.id.slice(2)).done = el.checked;
         commit();
       } else if (el.name === 'type' && el.closest('[data-booking-form]')) {
         syncBookingForm();

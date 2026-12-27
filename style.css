@@ -132,16 +132,16 @@ main:focus { outline: none; }
 
 .tabs {
   position: fixed; inset: auto 0 0 0; z-index: 20;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--surface); border-top: 1px solid var(--line);
 }
 .tabs a {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  min-height: var(--tabs-h);
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 3px;
+  min-height: var(--tabs-h); padding: 6px 1px 2px; line-height: 1.15; text-align: center;
   color: var(--muted); font-size: .75rem; font-weight: 600; text-decoration: none;
 }
-.tabs a .icon { box-sizing: content-box; padding: 3px 16px; border-radius: 999px; }
+.tabs a .icon { box-sizing: content-box; padding: 3px 14px; border-radius: 999px; }
 .tabs a[aria-current] { color: var(--ink); }
 .tabs a[aria-current] .icon { background: var(--accent-soft); color: var(--accent); }
 .tabs a:focus-visible { outline-offset: -3px; }
@@ -290,6 +290,40 @@ main:focus { outline: none; }
 .amount span { display: block; font-size: .8125rem; font-weight: 400; color: var(--muted); }
 .expenses > li { padding-left: 16px; }
 
+/* --- Anreise & Notfall --------------------------------------------------- */
+
+.calls { margin-bottom: 14px; }
+.autosave { margin-bottom: 14px; }
+.arrival-grid { display: grid; gap: 14px; }
+.arrival-grid > .panel { margin: 0; min-width: 0; }
+.arrival-grid h2 { margin-bottom: 14px; }
+.arrival-grid .section-head { margin-bottom: 4px; }
+.arrival-grid .section-head h2 { margin: 0; }
+.arrival-grid h3 { margin: 22px 0 8px; }
+.arrival-grid .take { margin-bottom: 14px; }
+.take .btn { white-space: normal; overflow-wrap: anywhere; min-width: 0; text-align: left; }
+#route-links .row { margin-top: 8px; }
+textarea.low { min-height: 68px; }
+.docs li { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.docs a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; font-weight: 600; }
+.docs a span { min-width: 0; overflow-wrap: anywhere; }
+.doc-hint { margin-top: 12px; }
+.checklist ul { margin-left: -10px; }
+.checklist .pack-add { padding-left: 0; }
+
+/* Taxi-Karte: bewusst immer schwarz auf weiß, auch im dunklen Design */
+.dialog.taxi { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border-radius: 0; background: #fff; color: #000; overflow-y: auto; }
+.taxi-close { position: fixed; z-index: 1; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 2px solid #000; border-radius: 50%; background: #fff; color: #000; }
+.taxi-close:focus-visible, .taxi-phone a:focus-visible { outline-color: #0b666c; }
+.taxi-body { display: flex; flex-direction: column; justify-content: center; gap: 20px; min-height: 100%; padding: calc(76px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); overflow-wrap: anywhere; }
+.taxi-body h2 { font-size: 1.125rem; font-weight: 600; color: #444; }
+.taxi-name { font-size: clamp(1.5rem, 6vmin, 3rem); font-weight: 700; line-height: 1.2; }
+.taxi-main { font-weight: 800; line-height: 1.25; white-space: pre-line; }
+.taxi-second { font-weight: 600; line-height: 1.3; white-space: pre-line; }
+.taxi-phone { font-size: clamp(1.5rem, 6.5vmin, 3rem); font-weight: 700; }
+.taxi-phone a { display: inline-flex; align-items: center; gap: 12px; color: #000; }
+.taxi-phone .icon { width: 1em; height: 1em; }
+
 /* --- Formulare und Dialog ------------------------------------------------ */
 
 input:where(:not([type=checkbox], [type=radio], [type=file])), select, textarea {
@@ -361,13 +395,15 @@ input[type=date], input[type=time], input[type=datetime-local] { -webkit-appeara
     align-self: start; display: flex; flex-direction: column; gap: 4px;
     padding: 32px 0 0 24px; background: none; border: 0;
   }
-  .tabs a { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; font-size: 1rem; }
+  .tabs a { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; font-size: 1rem; text-align: left; }
   .tabs a .icon, .tabs a[aria-current] .icon { padding: 0; background: none; }
   .tabs a:hover { background: var(--surface); }
   .tabs a[aria-current] { background: var(--accent-soft); }
   .has-tabs ~ .toast { bottom: 24px; }
   .hero { padding: 30px; }
   .budget-grid { grid-template-columns: 1fr 1fr; }
+  .arrival-grid { display: block; columns: 2; column-gap: 14px; }
+  .arrival-grid > .panel { break-inside: avoid; margin-bottom: 14px; }
   .day-strip { margin-inline: -4px; padding-inline: 4px; }
 }
 

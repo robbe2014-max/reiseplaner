@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v3';
+  const CACHE = 'reiseplaner-v4';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -87,6 +87,7 @@ if (typeof window === 'undefined') {
       'upload': '<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
       'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
       'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+      'chevron-right': '<path d="m9 18 6-6-6-6"/>',
       'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
       'check': '<path d="M20 6 9 17l-5-5"/>',
       'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
@@ -504,6 +505,16 @@ if (typeof window === 'undefined') {
       const n = diffDays(today(), t.start);
       return n === 1 ? 'Morgen geht’s los' : `Noch ${n} Tage`;
     }
+    /* Nächster anstehender Termin aus Buchungen und Tagesplan. Verglichen wird mit der früheren
+       der beiden Uhrzeiten (hier und am Zielort), damit ein Abflug nicht zu früh verschwindet. */
+    function nextUp(t) {
+      const at = (timeZone) => new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date()).replace(' ', 'T');
+      const now = [at(t.timezone), at(deviceTz())].sort()[0];
+      return [
+        ...t.bookings.filter((b) => b.start).map((b) => ({ when: b.start, title: b.title, icon: BOOKING_TYPES[b.type].icon })),
+        ...t.activities.filter((a) => !a.done).map((a) => ({ when: a.time ? `${a.date}T${a.time}` : a.date, title: a.title, icon: 'calendar-days' }))
+      ].filter((x) => x.when >= now.slice(0, x.when.length)).sort((a, b) => a.when.localeCompare(b.when))[0] || null;
+    }
     const mapsUrl = (q) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
 
     const routeUrl = (from, to, mode) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}&travelmode=${mode}`;
@@ -561,10 +572,10 @@ if (typeof window === 'undefined') {
       const focusId = document.activeElement && document.activeElement.id;
 
       const dark = document.documentElement.dataset.theme === 'dark';
-      $('meta[name="theme-color"]').content = dark ? '#0c1618' : '#edf2f1';
+      $('meta[name="theme-color"]').content = dark ? '#141b21' : '#ffffff';
       $('#topbar').innerHTML = html`
         ${trip ? html`<a class="icon-btn" href="#/" aria-label="Zurück zu allen Reisen">${icon('arrow-left')}</a>` : ''}
-        <div class="brand">${trip ? '' : icon('compass')}<span>${trip ? tripName(trip) : 'Reiseplaner'}</span></div>
+        <div class="brand">${trip ? '' : html`<i class="mark">${icon('compass')}</i>`}<span>${trip ? tripName(trip) : 'Reiseplaner'}</span>${trip ? html`<small>${fmtRange(trip.start, trip.end)}</small>` : ''}</div>
         <button class="icon-btn" id="btn-backup" data-action="backup" aria-label="Backup und Import" title="Backup und Import">${icon('archive')}</button>
         <button class="icon-btn" id="btn-theme" data-action="theme" aria-label="${dark ? 'Zum hellen Design wechseln' : 'Zum dunklen Design wechseln'}" title="${dark ? 'Helles Design' : 'Dunkles Design'}">${icon(dark ? 'sun' : 'moon')}</button>`;
 
@@ -599,7 +610,7 @@ if (typeof window === 'undefined') {
       const past = trips.filter((t) => phase(t) === 'past');
       return html`
         <div class="page-head">
-          <h1>Meine Reisen</h1>
+          <div><h1>Meine Reisen</h1>${trips.length ? html`<p class="muted">${[active.length ? `${active.length} geplant` : '', past.length ? `${past.length} abgeschlossen` : ''].filter(Boolean).join(' · ')}</p>` : ''}</div>
           <button class="btn primary" id="btn-new" data-action="trip-new">${icon('plus')} Neue Reise</button>
         </div>
         ${trips.length === 0 ? html`
@@ -611,15 +622,18 @@ if (typeof window === 'undefined') {
               <button class="btn" data-action="demo">Demo-Reise laden</button>
             </div>
           </div>` : ''}
-        ${active.length ? html`<div class="trips">${active.map(tripCard)}</div>` : ''}
-        ${past.length ? html`<section class="section"><div class="section-head"><h2>Vergangene Reisen</h2></div><div class="trips past">${past.map(tripCard)}</div></section>` : ''}`;
+        ${active.length ? tripCard(active[0], true) : ''}
+        ${active.length > 1 ? html`<section class="section"><div class="section-head"><h2>Weitere Reisen</h2></div><div class="trips">${active.slice(1).map((t) => tripCard(t))}</div></section>` : ''}
+        ${past.length ? html`<section class="section"><div class="section-head"><h2>Vergangene Reisen</h2></div><div class="trips past">${past.map((t) => tripCard(t))}</div></section>` : ''}`;
     }
 
-    function tripCard(t) {
+    /* featured: die nächste Reise groß und mit dem nächsten Termin */
+    function tripCard(t, featured = false) {
+      const next = featured ? nextUp(t) : null;
       const pack = packOf(t);
       const spent = spentOf(t);
       return html`
-        <article class="trip c-${t.color}">
+        <article class="trip${featured ? ' featured' : ''} c-${t.color}">
           <div class="trip-cover">
             ${contours(t)}
             ${t.demo ? html`<span class="badge">Demo-Reise</span>` : ''}
@@ -642,6 +656,7 @@ if (typeof window === 'undefined') {
                 ${t.budget ? bar((spent / t.budget) * 100, 'Budget verbraucht', spent > t.budget) : ''}
               </div>
             </div>
+            ${next ? html`<div class="next">${icon(next.icon)}<div><span class="muted">Als Nächstes</span><b>${next.title}</b><span class="num">${next.when.length > 10 ? fmtDateTime(next.when) : fmt(next.when, { weekday: 'short', day: 'numeric', month: 'short' })}</span></div></div>` : ''}
           </div>
         </article>`;
     }
@@ -649,6 +664,7 @@ if (typeof window === 'undefined') {
     function viewOverview(t) {
       const days = diffDays(t.start, t.end) + 1;
       const pack = packOf(t);
+      const spent = spentOf(t);
       const sorted = [...t.bookings].sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
       const stays = sorted.filter((b) => b.type === 'stay');
       const moves = sorted.filter((b) => b.type !== 'stay');
@@ -660,55 +676,73 @@ if (typeof window === 'undefined') {
       return html`
         <section class="hero c-${t.color}">
           ${contours(t)}
-          <h1>${tripName(t)}</h1>
-          <p class="hero-meta wrap-any">${t.title ? html`${t.destination}<br>` : ''}${fmtRange(t.start, t.end)}</p>
+          <div class="hero-main">
+            <h1>${tripName(t)}</h1>
+            <p class="hero-meta wrap-any">${t.title ? html`${t.destination}<br>` : ''}${fmtRange(t.start, t.end)}</p>
+          </div>
           <p class="count num">${countdown(t)}</p>
           <div class="row">
             <button class="btn" id="trip-edit" data-action="trip-edit">${icon('pencil')} Bearbeiten</button>
             <button class="btn" id="trip-share" data-action="trip-share">${icon('share-2')} Teilen</button>
-            <button class="btn" data-action="trip-delete" data-id="${t.id}">${icon('trash-2')} Löschen</button>
+            <button class="btn only-icon" data-action="trip-delete" data-id="${t.id}" aria-label="Reise löschen" title="Reise löschen">${icon('trash-2')}</button>
           </div>
         </section>
-        <div class="facts">
-          <section class="panel">
+        <section class="panel stats" aria-label="Eckdaten">
+          <div class="stat">
             <h2>Uhrzeit am Zielort</h2>
-            <p class="clock-time" data-clock="${t.timezone}"></p>
-            <p class="muted" data-clock-info="${t.timezone}"></p>
-          </section>
-          <section class="panel">
-            <h2 class="sr">Eckdaten</h2>
-            <dl class="deflist">
-              <dt>Dauer</dt><dd>${plural(days, 'Tag', 'Tage')}</dd>
-              <dt>Zeitzone</dt><dd>${t.timezone.replace(/_/g, ' ')}</dd>
-              <dt>Währung</dt><dd>${curName(t.currency)}</dd>
-              <dt>Gepackt</dt><dd class="num">${pack.done} von ${pack.all}</dd>
-              <dt>Ausgegeben</dt><dd class="num">${money(spentOf(t), t.homeCurrency)}${t.budget ? ` von ${money(t.budget, t.homeCurrency)}` : ''}</dd>
-            </dl>
+            <p class="stat-value num" data-clock="${t.timezone}"></p>
+            <p class="muted small" data-clock-info="${t.timezone}"></p>
+          </div>
+          <div class="stat">
+            <h2>Dauer</h2>
+            <p class="stat-value num">${plural(days, 'Tag', 'Tage')}</p>
+            <p class="muted small">${plural(days - 1, 'Nacht', 'Nächte')}</p>
+          </div>
+          <a class="stat" href="#/reise/${t.id}/packliste">
+            <h2>Gepackt ${icon('chevron-right')}</h2>
+            <p class="stat-value num">${pack.done} <small>von ${pack.all}</small></p>
+            ${bar(pack.pct, 'Packfortschritt')}
+          </a>
+          <a class="stat" href="#/reise/${t.id}/budget">
+            <h2>Ausgegeben ${icon('chevron-right')}</h2>
+            <p class="stat-value num${t.budget && spent > t.budget ? ' over-text' : ''}">${money(spent, t.homeCurrency)}</p>
+            ${t.budget ? html`${bar((spent / t.budget) * 100, 'Budget verbraucht', spent > t.budget)}<p class="muted small num">von ${money(t.budget, t.homeCurrency)}</p>` : html`<p class="muted small">Kein Budget festgelegt</p>`}
+          </a>
+          <div class="stat-foot">
             ${t.notes ? html`<p class="trip-notes">${t.notes}</p>` : ''}
-          </section>
-        </div>
+            <p class="muted small">Zeitzone ${t.timezone.replace(/_/g, ' ')} · Währung ${curName(t.currency)}</p>
+          </div>
+        </section>
         ${group('Flüge & Transport', moves, 'flight', 'Buchung', 'Noch keine Flüge, Züge oder Mietwagen eingetragen.')}
         ${group('Unterkünfte', stays, 'stay', 'Unterkunft', 'Noch keine Unterkunft eingetragen.')}`;
     }
 
     function bookingCard(b) {
       const type = BOOKING_TYPES[b.type];
+      const point = (label, at, place) => (at || place ? html`
+        <div class="point">
+          <span class="muted">${label.replace(' (Ortszeit)', '')}</span>
+          ${at ? html`<b class="num">${at.slice(11)}<span class="sr"> Uhr</span></b><span class="num">${fmt(at.slice(0, 10), { weekday: 'short', day: 'numeric', month: 'short' })}</span>` : ''}
+          ${place ? html`<span class="point-place">${place}</span>` : ''}
+        </div>` : '');
+      const from = point(type.start, b.start, b.from);
+      const to = point(type.end, b.end, b.to);
       return html`
         <article class="booking">
-          <span class="booking-icon">${icon(type.icon)}</span>
-          <div class="booking-body">
-            <h3>${b.title}</h3>
-            ${b.from || b.to ? html`<p>${[b.from, b.to].filter(Boolean).join(' → ')}</p>` : ''}
-            ${b.start ? html`<p class="small"><span class="muted">${type.start.replace(' (Ortszeit)', '')}:</span> ${fmtDateTime(b.start)}</p>` : ''}
-            ${b.end ? html`<p class="small"><span class="muted">${type.end.replace(' (Ortszeit)', '')}:</span> ${fmtDateTime(b.end)}</p>` : ''}
-            ${b.address ? html`<p class="small muted">${b.address}</p>` : ''}
-            ${b.note ? html`<p class="small muted">${b.note}</p>` : ''}
-            ${b.code || b.address ? html`<div class="booking-actions">
-              ${b.code ? html`<button class="btn" data-action="copy" data-text="${b.code}" aria-label="Buchungscode ${b.code} kopieren">${icon('copy')} <span class="code">${b.code}</span></button>` : ''}
-              ${b.address ? html`<a class="btn" href="${mapsUrl(b.address)}" target="_blank" rel="noopener noreferrer">${icon('map-pin')} Google Maps</a>` : ''}
-            </div>` : ''}
-          </div>
-          <button class="icon-btn" id="b-${b.id}" data-action="booking-edit" data-id="${b.id}" aria-label="${b.title} bearbeiten">${icon('pencil')}</button>
+          <header>
+            <span class="booking-icon">${icon(type.icon)}</span>
+            <div class="booking-title"><h3>${b.title}</h3><p class="muted small">${type.label}</p></div>
+            <button class="icon-btn" id="b-${b.id}" data-action="booking-edit" data-id="${b.id}" aria-label="${b.title} bearbeiten">${icon('pencil')}</button>
+          </header>
+          ${from || to ? html`<div class="leg${from && to ? '' : ' single'}">${from}${from && to ? html`<span class="leg-line" aria-hidden="true"></span>` : ''}${to}</div>` : ''}
+          ${b.address || b.note ? html`<div class="booking-info">
+            ${b.address ? html`<p>${b.address}</p>` : ''}
+            ${b.note ? html`<p class="muted">${b.note}</p>` : ''}
+          </div>` : ''}
+          ${b.code || b.address ? html`<div class="booking-actions">
+            ${b.code ? html`<button class="btn" data-action="copy" data-text="${b.code}" aria-label="Buchungscode ${b.code} kopieren">${icon('copy')} <span class="code">${b.code}</span></button>` : ''}
+            ${b.address ? html`<a class="btn" href="${mapsUrl(b.address)}" target="_blank" rel="noopener noreferrer">${icon('map-pin')} Google Maps</a>` : ''}
+          </div>` : ''}
         </article>`;
     }
 
@@ -814,6 +848,9 @@ if (typeof window === 'undefined') {
               ${t.budget ? html`<span class="muted num">Budget: ${money(t.budget, t.homeCurrency)}</span><b class="num${over ? ' over-text' : ''}">${over ? `${money(spent - t.budget, t.homeCurrency)} drüber` : `${money(t.budget - spent, t.homeCurrency)} übrig`}</b>` : html`<span class="muted">Noch kein Budget festgelegt</span>`}
             </div>
             ${t.budget ? bar((spent / t.budget) * 100, 'Budget verbraucht', over) : ''}
+            ${sums.length ? html`
+              <h3 class="sums-head">Nach Kategorie</h3>
+              <ul class="cat-sums">${sums.map(([c, v]) => html`<li><span>${c}</span><b class="num">${money(v, t.homeCurrency)}</b><div class="bar" aria-hidden="true"><i style="width:${(v / spent) * 100}%"></i></div></li>`)}</ul>` : ''}
           </section>
           <section class="panel">
             <h2>Währung & Kurs</h2>
@@ -828,10 +865,6 @@ if (typeof window === 'undefined') {
             <button class="btn" id="budget-edit" data-action="budget-edit">${icon('pencil')} Budget & Währung ändern</button>
           </section>
         </div>
-        ${sums.length ? html`
-          <section class="section"><div class="section-head"><h2>Nach Kategorie</h2></div>
-            <ul class="panel cat-sums">${sums.map(([c, v]) => html`<li><span>${c}</span><b class="num">${money(v, t.homeCurrency)}</b><div class="bar" aria-hidden="true"><i style="width:${(v / spent) * 100}%"></i></div></li>`)}</ul>
-          </section>` : ''}
         <section class="section"><div class="section-head"><h2>Ausgaben</h2></div>
           ${items.length ? html`<ul class="list expenses">${items.map((e) => html`
             <li>
@@ -1118,7 +1151,7 @@ ${JSON.stringify([example], null, 2)}`;
         const abs = Math.abs(diff);
         const hours = plainNum(Math.round((abs / 60) * 100) / 100);
         const rel = diff === 0 ? 'gleiche Zeit wie bei dir' : `${hours} Std. ${diff > 0 ? 'später' : 'früher'} als bei dir`;
-        $('[data-clock-info]').textContent = `${new Intl.DateTimeFormat('de-DE', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(now)}, ${rel}`;
+        $('[data-clock-info]').textContent = `${new Intl.DateTimeFormat('de-DE', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(now)}, ${rel}`;
       }
       /* Nach Mitternacht Countdown und „Heute“ auffrischen, aber keine Eingabe stören */
       const busy = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');

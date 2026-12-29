@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v6';
+  const CACHE = 'reiseplaner-v7';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -1287,7 +1287,8 @@ if (typeof window === 'undefined') {
                   ${stay?.start ? html`<p class="muted small">${stay.end ? fmtRange(stay.start.slice(0, 10), stay.end.slice(0, 10)) : fmtDate(stay.start.slice(0, 10))}</p>` : ''}
                   ${h.address ? html`<p>${h.address}</p>` : ''}${h.localAddress ? html`<p>${h.localAddress}</p>` : html`<p class="muted small">Tipp: Ergänze über den Stift die Adresse in Landessprache.</p>`}</div>
                 <button class="icon-btn" id="h-${h.id}" data-action="hotel-edit" data-id="${h.id}" aria-label="${h.name || 'Hotel'} bearbeiten">${icon('pencil')}</button>
-                ${hasTaxi(h) ? html`<button class="btn" id="taxi-${h.id}" data-action="taxi-show" data-id="${h.id}" aria-label="Taxi-Karte für ${h.name || 'Hotel'}">${icon('car')} Taxi-Karte</button>` : ''}</li>`;
+                ${hasTaxi(h) ? html`<div class="row"><button class="btn" id="taxi-${h.id}" data-action="taxi-show" data-id="${h.id}" aria-label="Taxi-Karte für ${h.name || 'Hotel'}">${icon('car')} Taxi-Karte</button>
+                  <button class="btn" data-action="explore" data-id="${h.id}" aria-label="Umgebung von ${h.name || 'Hotel'} entdecken">${icon('star')} Umgebung</button></div>` : ''}</li>`;
             })}</ul>` : html`<p class="muted">Trage deine Hotels ein. Jedes bekommt eine eigene Taxi-Karte, die du dem Fahrer zeigen kannst.</p>`}
           </section>
           <section class="panel">
@@ -1341,15 +1342,31 @@ if (typeof window === 'undefined') {
       const area = searchPlaces(t.destination).length > 1 ? (t.destination.match(/,\s*([^,]+)$/) || [])[1] : t.destination;
       return [tip.name, tip.place || area].filter(Boolean).join(', ');
     };
+    /* Orte für die Suche: eigene Unterkünfte (Hotels und Buchungen mit Adresse), danach die Städte */
+    function searchSpots(t) {
+      const linked = new Set(t.hotels.map((h) => stayOf(t, h)?.id));
+      const near = (key, name, address, stay) => ({ key, label: name || address, address, stay, inPlace: `in der Nähe von ${address}` });
+      const homes = [
+        ...sortedHotels(t).filter(hasTaxi).map((h) => near('h-' + h.id, h.name, h.address || h.localAddress, stayOf(t, h))),
+        ...t.bookings.filter((b) => b.type === 'stay' && b.address && !linked.has(b.id)).map((b) => near('b-' + b.id, b.title, b.address, b))
+      ].sort((a, b) => (a.stay?.start || '9').localeCompare(b.stay?.start || '9'));
+      return [...homes, ...searchPlaces(t.destination).map((p) => ({ key: 'o-' + p, label: p.split(',')[0], place: p, inPlace: `in ${p}` }))];
+    }
+    /* Ohne eigene Wahl: die heutige Unterkunft, sonst die erste, sonst die Stadt. Am Umzugstag gilt die neue. */
+    const currentSpot = (t) => {
+      const spots = searchSpots(t);
+      return spots.find((x) => x.key === chosenPlace[t.id]) || spots.filter((x) => isStayOn(x.stay, today())).at(-1) || spots[0];
+    };
+    /* Stadt für neue Einträge der Merkliste, wenn die Reise mehrere hat */
     const currentPlace = (t) => {
-      const places = searchPlaces(t.destination);
-      return places.includes(chosenPlace[t.id]) ? chosenPlace[t.id] : places[0];
+      const spot = currentSpot(t);
+      return spot.place || searchPlaces(t.destination).find((p) => spot.address.toLowerCase().includes(p.split(',')[0].toLowerCase())) || '';
     };
     const isGoogleLink = (url) => /(^|\.)google\.[a-z.]+$|(^|\.)goo\.gl$/.test(new URL(url).hostname);
 
     function viewDiscover(t) {
-      const places = searchPlaces(t.destination);
-      const place = currentPlace(t);
+      const spots = searchSpots(t);
+      const spot = currentSpot(t);
       const visited = t.tips.filter((x) => x.visited).length;
       return html`
         <div class="page-head">
@@ -1358,9 +1375,10 @@ if (typeof window === 'undefined') {
         </div>
         <section>
           <h2>Sofort entdecken</h2>
-          <p class="muted wrap-any">Öffnet die passende Suche in Google Maps für ${place}.</p>
-          ${places.length > 1 ? html`<div class="row places" role="group" aria-label="Ort für die Suche">${places.map((p, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${p}" aria-pressed="${p === place}">${p.split(',')[0]}</button>`)}</div>` : ''}
-          <div class="quick">${QUICK_SEARCHES.map(([label, name, query]) => html`<a href="${mapsUrl(`${query} in ${place}`)}" target="_blank" rel="noopener noreferrer">${icon(name)}<span>${label}</span></a>`)}</div>
+          <p class="muted wrap-any">Öffnet die passende Suche in Google Maps ${spot.address ? html`rund um <b>${spot.label}</b> (${spot.address})` : `für ${spot.place}`}.</p>
+          ${spots.length > 1 ? html`<div class="row places" role="group" aria-label="Ort für die Suche">${spots.map((x, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${x.key}" aria-pressed="${x === spot || x.key === spot.key}">${icon(x.address ? 'bed-double' : 'map-pin')} ${x.label}</button>`)}</div>` : ''}
+          ${spots.some((x) => x.address) ? '' : html`<p class="muted small">Trage eine Unterkunft mit Adresse ein, dann kannst du auch direkt in ihrer Umgebung suchen.</p>`}
+          <div class="quick">${QUICK_SEARCHES.map(([label, name, query]) => html`<a href="${mapsUrl(`${query} ${spot.inPlace}`)}" target="_blank" rel="noopener noreferrer">${icon(name)}<span>${label}</span></a>`)}</div>
         </section>
         <section class="section">
           <div class="section-head"><h2>Merkliste</h2><button class="btn primary" id="tip-new" data-action="tip-new">${icon('plus')} Eintrag</button></div>
@@ -1371,7 +1389,7 @@ if (typeof window === 'undefined') {
         </section>
         <section class="section panel ai">
           <h2>Tipps von Claude holen</h2>
-          <p class="muted">Kopiere den Prompt, schicke ihn an Claude und füge die Antwort hier ein.</p>
+          <p class="muted wrap-any">Kopiere den Prompt, schicke ihn an Claude und füge die Antwort hier ein.${spot.address ? html` Er fragt nach Tipps rund um <b>${spot.label}</b> und enthält dessen Adresse. Oben kannst du den Ort wechseln.` : ''}</p>
           <button class="btn" id="prompt-copy" data-action="prompt-copy">${icon('sparkles')} Prompt für Empfehlungen kopieren</button>
           <form data-submit="tips-import">
             <label class="field"><span>Tipps als JSON importieren</span>
@@ -1405,8 +1423,9 @@ if (typeof window === 'undefined') {
       const month = (d) => fmt(d, { month: 'long', year: 'numeric' });
       const when = month(t.start) === month(t.end) ? month(t.start) : `${month(t.start)} bis ${month(t.end)}`;
       const known = t.tips.slice(0, 60).map((x) => x.name);
+      const spot = currentSpot(t);
       const example = { name: 'Name des Ortes', kategorie: 'Restaurant', ort: 'Stadtteil, Stadt', notiz: 'Warum es sich lohnt', preisniveau: '€€' };
-      return `Ich plane eine Reise nach ${t.destination} (Reisezeit: ${when}). Empfiehl mir genau 10 Highlights: eine gute Mischung aus bekannten Orten und echten Geheimtipps, verteilt auf verschiedene Kategorien.
+      return `Ich plane eine Reise nach ${t.destination} (Reisezeit: ${when}). Empfiehl mir genau 10 Highlights: eine gute Mischung aus bekannten Orten und echten Geheimtipps, verteilt auf verschiedene Kategorien.${spot.address ? `\n\nAlle Orte sollen in der Umgebung meiner Unterkunft liegen: ${spot.address}. Am besten zu Fuß erreichbar, sonst höchstens etwa 20 Minuten mit Bus, Bahn oder Taxi. Schreibe in die Notiz auch, wie weit es ungefähr ist.` : ''}
 
 Antworte ausschließlich mit einem gültigen JSON-Array ohne weiteren Text. Jeder Eintrag hat genau diese Felder:
 - "name": Name des Ortes, so wie er in Google Maps zu finden ist
@@ -2217,6 +2236,7 @@ ${JSON.stringify([example], null, 2)}`;
         }
         taxiCard(h);
       },
+      explore(el, t) { chosenPlace[t.id] = 'h-' + el.dataset.id; location.hash = `#/reise/${t.id}/entdecken`; },
       'hotel-new': (_, t) => hotelForm(t),
       'hotel-edit': (el, t) => hotelForm(t, byId(t.hotels, el.dataset.id)),
       calendar: (_, t) => calendarDialog(t),

@@ -384,7 +384,7 @@ textarea.low { min-height: 68px; }
 .hotels li + li { border-top: 1px solid var(--line); }
 .hotels li h3 { margin: 0 0 2px; }
 .hotels p { font-size: .9375rem; white-space: pre-line; }
-.hotels .btn { justify-self: start; margin-top: 6px; }
+.hotels .row { grid-column: 1 / -1; margin-top: 6px; }
 .pick { display: grid; gap: 10px; padding-bottom: 12px; }
 .pick .btn { justify-content: flex-start; min-height: 60px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .pick .btn .small { display: block; font-weight: 400; }
@@ -404,7 +404,8 @@ textarea.low { min-height: 68px; }
 
 /* --- Entdecken & Highlights ---------------------------------------------- */
 
-.places { margin-top: 12px; }
+.places { margin: 12px 0; }
+.places .btn { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .places .btn[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 .quick a { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface); box-shadow: var(--shadow); color: var(--ink); font-size: .9375rem; font-weight: 600; line-height: 1.25; text-decoration: none; }

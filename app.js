@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v11';
+  const CACHE = 'reiseplaner-v12';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -133,6 +133,7 @@ if (typeof window === 'undefined') {
     const TABS = [
       { id: 'uebersicht', label: 'Übersicht', icon: 'compass' },
       { id: 'tagesplan', label: 'Tagesplan', icon: 'calendar-days' },
+      { id: 'touren', label: 'Touren', icon: 'route' },
       { id: 'packliste', label: 'Packliste', icon: 'luggage' },
       { id: 'budget', label: 'Budget', icon: 'wallet' },
       { id: 'anreise', label: 'Anreise & Notfall', icon: 'life-buoy' },
@@ -929,7 +930,7 @@ if (typeof window === 'undefined') {
       $('#tabs').hidden = !trip;
       $('#tabs').innerHTML = trip ? html`${TABS.map((x) => html`<a href="#/reise/${trip.id}/${x.id}"${x.id === tab ? new Safe(' aria-current="page"') : ''}>${icon(x.icon)}<span>${x.label}${x.more ? html`<span class="tab-more">${x.more}</span>` : ''}</span></a>`)}` : '';
 
-      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget, anreise: viewArrival, entdecken: viewDiscover };
+      const views = { uebersicht: viewOverview, tagesplan: viewPlan, packliste: viewPacking, budget: viewBudget, anreise: viewArrival, entdecken: viewDiscover, touren: viewTours };
       $('#main').innerHTML = html`
         ${storageProblem ? html`<div class="notice" role="alert">${icon('circle-alert')}<p>${storageProblem}</p></div>` : ''}
         ${trip ? views[tab](trip) : viewHome()}`;
@@ -1442,26 +1443,28 @@ if (typeof window === 'undefined') {
     };
     const isGoogleLink = (url) => /(^|\.)google\.[a-z.]+$|(^|\.)goo\.gl$/.test(new URL(url).hostname);
 
-    function viewDiscover(t) {
+    const spotPicker = (t, label) => {
       const spots = searchSpots(t);
       const spot = currentSpot(t);
+      return spots.length > 1 ? html`<div class="row places" role="group" aria-label="${label}">${spots.map((x, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${x.key}" aria-pressed="${x.key === spot.key}">${icon(x.address ? 'bed-double' : 'map-pin')} ${x.label}</button>`)}</div>` : '';
+    };
+
+    /* --- Tab „Touren“ ---------------------------------------------------------- */
+    function viewTours(t) {
+      const spot = currentSpot(t);
       const tourCity = (spot.place || currentPlace(t) || searchPlaces(t.destination)[0]).split(',')[0];
-      const visited = t.tips.filter((x) => x.visited).length;
       return html`
-        <div class="page-head">
-          <h1>Entdecken & Highlights</h1>
-          ${t.tips.length ? html`<p class="muted num">${visited} von ${t.tips.length} besucht</p>` : ''}
-        </div>
+        <div class="page-head"><h1>Touren</h1></div>
         <section>
           <h2>Must-sees für deine Reisetage</h2>
           <div id="must">${mustView(t)}</div>
         </section>
         <section class="section">
-          <h2>Sofort entdecken</h2>
-          <p class="muted wrap-any">Öffnet die passende Suche in Google Maps ${spot.address ? html`rund um <b>${spot.label}</b> (${spot.address})` : `für ${spot.place}`}.</p>
-          ${spots.length > 1 ? html`<div class="row places" role="group" aria-label="Ort für die Suche">${spots.map((x, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${x.key}" aria-pressed="${x === spot || x.key === spot.key}">${icon(x.address ? 'bed-double' : 'map-pin')} ${x.label}</button>`)}</div>` : ''}
-          ${spots.some((x) => x.address) ? '' : html`<p class="muted small">Trage eine Unterkunft mit Adresse ein, dann kannst du auch direkt in ihrer Umgebung suchen.</p>`}
-          <div class="quick">${QUICK_SEARCHES.map(([label, name, query]) => html`<a href="${mapsUrl(`${query} ${spot.inPlace}`)}" target="_blank" rel="noopener noreferrer">${icon(name)}<span>${label}</span></a>`)}</div>
+          <h2>Eigene Touren ab ${spot.address ? spot.label : spot.place.split(',')[0]}</h2>
+          <p class="muted">Rundwege zu bekannten Sehenswürdigkeiten, ausgewählt danach, wie oft Wikipedia sie erwähnt. Das sind keine Bewertungen.</p>
+          ${spotPicker(t, 'Startpunkt der Touren')}
+          ${searchSpots(t).some((x) => x.address) ? '' : html`<p class="muted small">Trage unter „Anreise & Notfall“ eine Unterkunft mit Adresse ein, dann starten die Touren direkt dort.</p>`}
+          <div id="tours">${toursView(t)}</div>
         </section>
         <section class="section">
           <h2>Gut bewertete Tagestouren</h2>
@@ -1471,11 +1474,24 @@ if (typeof window === 'undefined') {
               ['Tripadvisor', `https://www.tripadvisor.de/Search?q=${encodeURIComponent('Tagestour ' + tourCity)}`, 'compass'],
               ['Google Maps', mapsUrl(`Tagestouren ${spot.inPlace}`), 'map-pin']].map(([label, url, name]) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon(name)} ${label}</a>`)}
           </div>
-        </section>
-        <section class="section">
-          <h2>Eigene Touren ab ${spot.address ? spot.label : spot.place.split(',')[0]}</h2>
-          <p class="muted">Rundwege zu bekannten Sehenswürdigkeiten, ausgewählt danach, wie oft Wikipedia sie erwähnt. Das sind keine Bewertungen.</p>
-          <div id="tours">${toursView(t)}</div>
+        </section>`;
+    }
+
+    function viewDiscover(t) {
+      const spots = searchSpots(t);
+      const spot = currentSpot(t);
+      const visited = t.tips.filter((x) => x.visited).length;
+      return html`
+        <div class="page-head">
+          <h1>Entdecken & Highlights</h1>
+          ${t.tips.length ? html`<p class="muted num">${visited} von ${t.tips.length} besucht</p>` : ''}
+        </div>
+        <section>
+          <h2>Sofort entdecken</h2>
+          <p class="muted wrap-any">Öffnet die passende Suche in Google Maps ${spot.address ? html`rund um <b>${spot.label}</b> (${spot.address})` : `für ${spot.place}`}.</p>
+          ${spotPicker(t, 'Ort für die Suche')}
+          ${spots.some((x) => x.address) ? '' : html`<p class="muted small">Trage eine Unterkunft mit Adresse ein, dann kannst du auch direkt in ihrer Umgebung suchen.</p>`}
+          <div class="quick">${QUICK_SEARCHES.map(([label, name, query]) => html`<a href="${mapsUrl(`${query} ${spot.inPlace}`)}" target="_blank" rel="noopener noreferrer">${icon(name)}<span>${label}</span></a>`)}</div>
         </section>
         <section class="section">
           <div class="section-head"><h2>Merkliste</h2><button class="btn primary" id="tip-new" data-action="tip-new">${icon('plus')} Eintrag</button></div>

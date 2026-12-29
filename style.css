@@ -287,6 +287,14 @@ a.stat:focus-visible { outline-offset: -3px; }
 .day-empty { color: var(--muted); }
 .day-route { margin-top: 10px; }
 .day-route .btn { padding: 6px 14px; font-size: .875rem; }
+.today { margin-bottom: 16px; }
+.today .section-head { flex-wrap: wrap; margin-bottom: 8px; }
+.today-next { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; padding: 12px 14px; border-radius: var(--radius-s); background: var(--accent-soft); }
+.today-next > div { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.today-next > .icon { color: var(--accent); }
+.today > .row { margin-top: 14px; }
+#photo-option:not(:empty) { margin: 8px 0 12px; }
+
 .diary-entry { margin-top: 10px; padding: 12px 14px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-s) var(--radius-s) 0; background: var(--surface); }
 .diary-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
@@ -433,12 +441,33 @@ textarea.low { min-height: 68px; }
 .quick span { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 #tours, .rated { margin-top: 12px; }
 #tours > .btn + p, .tour-foot + p { margin-top: 10px; }
-.tours { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.tours { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 12px; }
 .tours > .panel { display: flex; flex-direction: column; margin: 0; }
-.tour ol { margin: 12px 0 16px; padding-left: 22px; }
-.tour li + li { margin-top: 8px; }
-.tour li::marker { color: var(--muted); font-weight: 600; }
-.tour li a { font-weight: 600; overflow-wrap: anywhere; }
+.stops { margin: 14px 0 6px; padding: 0; list-style: none; }
+.stops > li { position: relative; padding: 0 0 18px 24px; }
+.stops > li::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.stops > li:first-child::before { top: 22px; }
+.stop-head { position: relative; display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.stop-head::before { content: ""; position: absolute; left: -24px; width: 14px; height: 14px; border: 3px solid var(--accent); border-radius: 50%; background: var(--surface); }
+.stop-head > b { font-size: 1.0625rem; }
+.stop-head .check { margin: 0 -8px 0 auto; }
+.stop-leg { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; color: var(--muted); font-size: .875rem; }
+.stop-leg .icon { width: 16px; height: 16px; flex: none; }
+.stop-body { display: flex; align-items: flex-start; gap: 12px; }
+.stop-body > div { flex: 1; min-width: 0; }
+.stop-body h4 { margin: 0; font-size: 1rem; line-height: 1.3; overflow-wrap: anywhere; }
+.stop-body h4 a { color: inherit; }
+.stop-body p { margin-top: 3px; }
+.stop-pic { position: relative; flex: none; display: grid; place-items: center; width: 104px; aspect-ratio: 5 / 4; border-radius: var(--radius-s); background: var(--surface-2); color: var(--muted); overflow: hidden; }
+.stop-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.stops > .off .stop-head::before { border-color: var(--control); }
+.stops > .off .stop-head > b { color: var(--muted); font-weight: 500; }
+.stops > .off .stop-body { opacity: .5; }
+.stops > .off .stop-body p, .stops > .off .stop-pic { display: none; }
+.stop-back { margin: -8px 0 16px; padding-left: 24px; }
+.credits { margin-top: 8px; font-size: .875rem; color: var(--muted); }
+.credits summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.credits li { padding: 3px 0; overflow-wrap: anywhere; }
 .tour .row { margin-top: auto; }
 .tour .btn { padding: 6px 14px; font-size: .875rem; }
 .tour-foot { margin-top: 14px; }

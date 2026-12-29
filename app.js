@@ -14,7 +14,8 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v12';
+  const CACHE = 'reiseplaner-v13';
+  const PICTURES = 'rp-bilder';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -37,6 +38,25 @@ if (typeof window === 'undefined') {
 
   self.addEventListener('fetch', (event) => {
     const req = event.request;
+    /* Bilder der Sehenswürdigkeiten: einmal geladen, sind sie auch ohne Netz da (höchstens 150) */
+    if (req.method === 'GET' && /^https:\/\/(thumb|upload)\.wikimedia\.org\//.test(req.url)) {
+      event.respondWith((async () => {
+        const cache = await caches.open(PICTURES);
+        const hit = await cache.match(req.url);
+        if (hit) return hit;
+        const res = await fetch(req.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if (res.ok) {
+          const copy = res.clone();
+          event.waitUntil((async () => {
+            const keys = await cache.keys();
+            await Promise.all(keys.slice(0, Math.max(0, keys.length - 149)).map((k) => cache.delete(k)));
+            await cache.put(req.url, copy);
+          })().catch(() => {}));
+        }
+        return res;
+      })().catch(() => Response.error()));
+      return;
+    }
     if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
 
     const fromNetwork = fetch(req.url, { cache: 'no-cache' }).then(async (res) => {
@@ -125,6 +145,7 @@ if (typeof window === 'undefined') {
       'book-open': '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>',
       'printer': '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
       'languages': '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
+      'footprints': '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0"/><path d="M16 17h4"/><path d="M4 13h4"/>',
       'pill': '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7"/><path d="m8.5 8.5 7 7"/>'
     };
 
@@ -614,8 +635,8 @@ if (typeof window === 'undefined') {
       const at = (timeZone) => new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date()).replace(' ', 'T');
       const now = [at(t.timezone), at(deviceTz())].sort()[0];
       return [
-        ...t.bookings.filter((b) => b.start).map((b) => ({ when: b.start, title: b.title, icon: BOOKING_TYPES[b.type].icon })),
-        ...t.activities.filter((a) => !a.done).map((a) => ({ when: a.time ? `${a.date}T${a.time}` : a.date, title: a.title, icon: 'calendar-days' }))
+        ...t.bookings.filter((b) => b.start).map((b) => ({ when: b.start, title: b.title, icon: BOOKING_TYPES[b.type].icon, address: b.address || b.from })),
+        ...t.activities.filter((a) => !a.done).map((a) => ({ when: a.time ? `${a.date}T${a.time}` : a.date, title: a.title, icon: 'calendar-days', address: a.place }))
       ].filter((x) => x.when >= now.slice(0, x.when.length)).sort((a, b) => a.when.localeCompare(b.when))[0] || null;
     }
     const mapsUrl = (q) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
@@ -658,7 +679,10 @@ if (typeof window === 'undefined') {
       const hotel = t.bookings.filter((b) => b.type === 'stay' && b.address && isStayOn(b, d) && b.start.slice(0, 10) < d).sort((a, b) => a.start.localeCompare(b.start))[0];
       const places = t.activities.filter((a) => a.date === d && a.place).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')).map((a) => a.place);
       if (!places.length) return [];
-      const stops = [hotel?.address, ...places].filter((p, i, all) => p && p !== all[i - 1]);
+      return stopRoutes([hotel?.address, ...places]);
+    }
+    function stopRoutes(places) {
+      const stops = places.filter((p, i, all) => p && p !== all[i - 1]);
       const max = window.matchMedia('(pointer: coarse)').matches ? 5 : 11;
       const url = (part) => 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(part[0]) + '&destination=' + encodeURIComponent(part.at(-1)) +
         (part.length > 2 ? '&waypoints=' + encodeURIComponent(part.slice(1, -1).map((p) => p.replace(/\|/g, ' ')).join('|')) : '');
@@ -828,7 +852,27 @@ if (typeof window === 'undefined') {
 
     const weatherPlaces = (t) => searchPlaces(t.weatherPlace || t.destination).slice(0, 6);
     const dayWeather = (name, d) => { const f = weather.forecasts[placeKey(name)]; return f && f.days[d] ? { name, ...f.days[d] } : null; };
-    /* Bei mehreren Städten entscheidet die Unterkunft des Tages. Ist sie unklar, gelten alle Städte. */
+    /* Kommt eine Stadt in einem Text vor? Für bekannte Städte zählen auch Flughafen-Kürzel. */
+    const inCity = (city, where) => {
+      const own = MUST_SEES.find((x) => x.match.test(city));
+      return own ? own.match.test(where) : where.toLowerCase().includes(placeKey(city.split(',')[0]));
+    };
+    /* Flüge, Züge und Busse in eine der Städte, nach Ankunft sortiert */
+    const movesTo = (t, places) => t.bookings.filter((b) => BOOKING_TYPES[b.type].route && (b.end || b.start)).flatMap((b) => {
+      const city = places.find((p) => inCity(p, b.to || b.title));
+      return city ? [{ city, from: places.find((p) => inCity(p, b.from)), leave: (b.start || b.end).slice(0, 10), arrive: (b.end || b.start).slice(0, 10) }] : [];
+    }).sort((a, b) => a.arrive.localeCompare(b.arrive));
+    /* Städte eines Tages laut Flügen und Zügen. Am Reisetag gelten Start und Ziel. Leer, wenn nichts bekannt ist. */
+    function citiesByMove(t, places, d) {
+      const moves = movesTo(t, places);
+      const i = moves.findLastIndex((m) => m.arrive <= d);
+      const last = moves[i];
+      const next = moves[i + 1];
+      const before = (m, k) => m.from || moves[k - 1]?.city;
+      if (last) return [...new Set([last.leave <= d && last.arrive === d ? before(last, i) : null, last.city].filter(Boolean))];
+      return next ? [before(next, i + 1) || next.city] : [];
+    }
+    /* Bei mehreren Städten entscheidet die Unterkunft des Tages, sonst Flüge und Züge. Ist beides unklar, gelten alle. */
     function placesOn(t, d) {
       const places = weatherPlaces(t);
       if (places.length < 2) return places;
@@ -836,7 +880,9 @@ if (typeof window === 'undefined') {
         .sort((a, b) => b.start.localeCompare(a.start))[0];
       const where = stay ? `${stay.address} ${stay.title}`.toLowerCase() : '';
       const hits = places.filter((p) => where.includes(placeKey(p.split(',')[0])));
-      return hits.length ? hits : places;
+      if (hits.length) return hits;
+      const moved = citiesByMove(t, places, d);
+      return moved.length ? moved : places;
     }
     const requestWeather = (t) => { if (phase(t) !== 'past') weatherPlaces(t).forEach((name) => loadForecast(name, t.timezone)); };
 
@@ -952,6 +998,7 @@ if (typeof window === 'undefined') {
         paintWeather();
       }
       if (trip && tab === 'tagesplan') paintPhotos();
+      if (trip && tab === 'touren') hideBrokenPictures();
     }
 
     function viewHome() {
@@ -1015,6 +1062,32 @@ if (typeof window === 'undefined') {
         </article>`;
     }
 
+    /* --- „Heute“ während der Reise --------------------------------------------- */
+    function todayPanel(t) {
+      const d = today();
+      const items = [...bookingEvents(t, d), ...t.activities.filter((a) => a.date === d)].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+      const next = nextUp(t);
+      const place = next && (next.address || '');
+      const urls = dayRoutes(t, d);
+      const cards = hotelCards(t).filter(hasTaxi);
+      const taxi = cards.filter((h) => isStayOn(stayOf(t, h), d)).at(-1) || (cards.length === 1 ? cards[0] : null);
+      return html`
+        <section class="today panel" aria-label="Heute">
+          <div class="section-head"><h2>Heute, ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p class="muted num">Tag ${diffDays(t.start, d) + 1} von ${diffDays(t.start, t.end) + 1}</p></div>
+          <div data-weather-day="${d}"></div>
+          ${next ? html`<div class="today-next">${icon(next.icon)}<div><span class="muted">Als Nächstes</span><b>${next.title}</b><span class="num">${next.when.slice(0, 10) === d ? (next.when.length > 10 ? `heute um ${next.when.slice(11)} Uhr` : 'heute, ohne Uhrzeit') : next.when.length > 10 ? fmtDateTime(next.when) : fmtDate(next.when)}</span></div>
+            ${place ? html`<a class="btn" href="${mapsUrl(place)}" target="_blank" rel="noopener noreferrer" aria-label="${next.title} in Google Maps">${icon('map-pin')} Maps</a>` : ''}</div>` : ''}
+          ${items.length ? html`<ul class="list">${items.map((a) => (a.b ? bookingRow(a) : activityRow(a)))}</ul>` : html`<p class="muted">Für heute ist noch nichts geplant.</p>`}
+          <div class="row">
+            ${taxi ? html`<button class="btn primary" id="today-taxi" data-action="taxi-show" data-id="${taxi.id}">${icon('car')} Taxi zum Hotel</button>` : ''}
+            ${urls.map((url, i) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} ${urls.length > 1 ? `Tagesroute, Teil ${i + 1}` : 'Tagesroute'}</a>`)}
+            <button class="btn" id="add-${d}" data-action="activity-new" data-date="${d}">${icon('plus')} Aktivität</button>
+            <button class="btn" id="diary-${d}" data-action="diary" data-date="${d}">${icon('book-open')} Tagebuch</button>
+            <a class="btn" href="#/reise/${t.id}/tagesplan">${icon('calendar-days')} Ganzer Plan</a>
+          </div>
+        </section>`;
+    }
+
     function viewOverview(t) {
       const days = diffDays(t.start, t.end) + 1;
       const pack = packOf(t);
@@ -1028,6 +1101,7 @@ if (typeof window === 'undefined') {
           ${items.length ? html`<div class="bookings">${items.map(bookingCard)}</div>` : html`<p class="empty">${hint}</p>`}
         </section>`;
       return html`
+        ${phase(t) === 'now' ? todayPanel(t) : ''}
         <section class="hero c-${t.color}">
           ${contours(t)}
           <div class="hero-main">
@@ -1590,6 +1664,8 @@ if (typeof window === 'undefined') {
       try {
         const at = await locate(t, spot);
         const sights = await sightsNear(at);
+        /* Ohne Bilder ist die Tour genauso brauchbar */
+        try { await addPictures(sights); } catch { /* beim nächsten Suchen erneut */ }
         tourStore[key] = { ...at, at: Date.now(), sights };
         const newest = Object.entries(tourStore).sort((a, b) => b[1].at - a[1].at);
         newest.slice(12).forEach(([k]) => delete tourStore[k]);
@@ -1625,20 +1701,29 @@ if (typeof window === 'undefined') {
     ];
     /* Ankunftszeit je Station in Minuten ab Start und Gesamtdauer. Wege sind länger als die Luftlinie.
        Zu Fuß 4,5 km/h, sonst 15 km/h plus Warten. */
+    const legBetween = (a, b, foot) => {
+      const km = distance(a, b) * 1.3;
+      const walk = !!foot || km <= 1.2;
+      return { km, walk, minutes: Math.round(walk ? (km / 4.5) * 60 : (km / 15) * 60 + 10) };
+    };
     function schedule(home, plan, stops) {
-      const travel = (a, b) => { const km = distance(a, b) * 1.3; return Math.round(plan.foot ? (km / 4.5) * 60 : (km / 15) * 60 + 10); };
       let clock = 0;
+      let km = 0;
       let last = home;
       const timed = stops.map((s) => {
-        clock += travel(last, s);
-        const stop = { ...s, after: clock };
-        clock += SIGHT_KINDS.find((k) => k.id === s.kind).minutes;
+        const leg = legBetween(last, s, plan.foot);
+        clock += leg.minutes;
+        km += leg.km;
+        const stop = { ...s, after: clock, leg };
+        clock += stayMinutes(s);
         last = s;
         return stop;
       });
-      return { stops: timed, minutes: clock + travel(last, home) };
+      const back = legBetween(last, home, plan.foot);
+      return { stops: timed, back, km: km + back.km, minutes: clock + back.minutes };
     }
     function buildTours(home) {
+      if (!home) return [];
       const used = new Set();
       return TOUR_PLANS.flatMap((plan) => {
         /* Wichtigstes zuerst, aber noch nicht Vorgeschlagenes bevorzugen */
@@ -1655,7 +1740,7 @@ if (typeof window === 'undefined') {
         const fresh = loop.stops.filter((s) => !used.has(s.name)).length;
         if (loop.stops.length < 2 || fresh < 2) return [];
         loop.stops.forEach((s) => used.add(s.name));
-        return [{ ...plan, km: loop.km * 1.3, ...schedule(home, plan, loop.stops) }];
+        return [{ ...plan, ...schedule(home, plan, loop.stops) }];
       });
     }
 
@@ -1678,6 +1763,11 @@ if (typeof window === 'undefined') {
       return links;
     }
 
+    /* Tour ohne die abgewählten Stationen, Wege und Zeiten neu berechnet */
+    const roundFive = (min) => Math.round(min / 5) * 5;
+    const tourStopKey = (t, tour, s) => `${t.id}|${tour.id}|${s.name}`;
+    const pickedTour = (t, home, tour) => ({ ...tour, ...schedule(home, tour, tour.stops.filter((s) => !skippedStops.has(tourStopKey(t, tour, s)))) });
+
     function toursView(t) {
       const spot = currentSpot(t);
       const key = spotKey(spot);
@@ -1691,67 +1781,177 @@ if (typeof window === 'undefined') {
       const tours = buildTours(home);
       return html`${error}
         ${home.approx ? html`<p class="muted small">Die genaue Adresse wurde nicht gefunden, deshalb starten die Touren in der Ortsmitte.</p>` : ''}
-        ${tours.length ? html`<div class="tours">${tours.map((tour, i) => {
-          const links = tourRoute(home, tour);
+        ${tours.length ? html`<p class="muted small">Uhrzeiten für einen Start um 10 Uhr, beim Übernehmen kannst du ihn ändern. Stationen, die du nicht willst, einfach abwählen.</p><div class="tours">${tours.map((tour) => {
+          const now = pickedTour(t, home, tour);
+          const links = now.stops.length ? tourRoute(home, now) : [];
+          const byName = new Map(now.stops.map((s) => [s.name, s]));
           return html`<article class="panel tour">
             <h3>${tour.title}</h3>
-            <p class="muted small num">${plural(tour.stops.length, 'Station', 'Stationen')} · Rundweg etwa ${plainNum(tour.km < 10 ? Math.round(tour.km * 2) / 2 : Math.round(tour.km))} km ${tour.foot ? 'zu Fuß' : 'mit Bus, Bahn oder Taxi'} · rund ${plainNum(Math.round(tour.minutes / 30) / 2)} Std.</p>
-            <ol>${tour.stops.map((s) => html`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${s.name}</a>${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</li>`)}</ol>
-            <div class="row"><button class="btn" id="tour-${tour.id}" data-action="tour-plan" data-id="${tour.id}">${icon('calendar-plus')} In Tagesplan</button>
+            <p class="muted small num">${now.stops.length ? html`${plural(now.stops.length, 'Station', 'Stationen')} · ${lasting(now.minutes)} · ${plainNum(now.km < 10 ? Math.round(now.km * 2) / 2 : Math.round(now.km))} km ${tour.foot ? 'zu Fuß' : 'zu Fuß, mit Taxi oder Bahn'}` : 'Keine Station ausgewählt'}</p>
+            ${stopList(tour.stops.map((s) => { const at = byName.get(s.name); return { s, key: tourStopKey(t, tour, s), time: at ? clockAt(roundFive(600 + at.after)) : '', leg: at?.leg, href: s.url }; }))}
+            ${now.stops.length ? html`<div class="stop-back">${legText(now.back)}<p class="num"><b>${clockAt(roundFive(600 + now.minutes)) || 'nachts'}</b> ${spot.address ? 'zurück am Hotel' : 'zurück am Start'}</p></div>` : ''}
+            <div class="row"><button class="btn primary" id="tour-${tour.id}" data-action="tour-plan" data-id="${tour.id}"${now.stops.length ? '' : new Safe(' disabled')}>${icon('calendar-plus')} In Tagesplan</button>
               ${links.map((url, k) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} Route${links.length > 1 ? `, Teil ${k + 1}` : ''}</a>`)}</div>
           </article>`;
         })}</div>` : html`<p class="empty">In dieser Umgebung hat Wikipedia zu wenige Sehenswürdigkeiten für eine Tour. Weiter unten kannst du stattdessen Claude nach Tipps fragen.</p>`}
         <div class="row tour-foot"><button class="btn" id="tours-load" data-action="tours-load"${busy ? new Safe(' disabled') : ''}>${busy ? 'Wird aktualisiert …' : 'Neu suchen'}</button></div>
-        <p class="muted small">Strecke und Dauer sind geschätzt. Öffnungszeiten bitte vorher prüfen. Quellen: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>), © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>`;
+        <p class="muted small">Strecke und Dauer sind geschätzt. Öffnungszeiten bitte vorher prüfen. Quellen: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>), © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>${pictureCredits([...new Set(tours.flatMap((x) => x.stops.map((s) => s.name)))].map((n) => home.sights.find((s) => s.name === n)))}`;
+    }
+    /* Ohne Netz bleibt statt des Bildes ein Symbol stehen */
+    function hideBrokenPictures() {
+      document.querySelectorAll('.stop-pic img').forEach((img) => {
+        const gone = () => img.remove();
+        if (img.complete && !img.naturalWidth && img.currentSrc) gone(); else img.addEventListener('error', gone, { once: true });
+      });
     }
     function paintTours() {
       const { trip } = route();
+      const focusId = document.activeElement?.id;
       const box = $('#tours');
       if (trip && box) box.innerHTML = toursView(trip);
       if (trip && $('#must')) $('#must').innerHTML = mustView(trip);
+      hideBrokenPictures();
+      if (focusId && focusId !== document.activeElement?.id) document.getElementById(focusId)?.focus({ preventScroll: true });
     }
+
+    /* --- Bilder von Wikimedia Commons, nur freie Lizenzen, immer mit Nachweis ------ */
+    const LICENSE_URL = (name) => {
+      const m = name.match(/^CC (BY(?:-SA)?) (\d\.\d)$/i);
+      return m ? `https://creativecommons.org/licenses/${m[1].toLowerCase()}/${m[2]}/` : /^CC0/i.test(name) ? 'https://creativecommons.org/publicdomain/zero/1.0/deed.de' : '';
+    };
+    /* path: „c/c7/Datei.jpg“ */
+    function wikiPicture(path, artist, license) {
+      const [a, b, file] = path.split('/');
+      const name = encodeURIComponent(file);
+      return { src: `https://thumb.wikimedia.org/wikipedia/commons/thumb/${a}/${b}/${name}/330px-${name}`, file: file.replace(/_/g, ' '), artist, license };
+    }
+    /* Ergänzt gefundene Sehenswürdigkeiten um ihr Wikipedia-Bild. Zwei Anfragen je Sprache. */
+    async function addPictures(sights) {
+      const plain = (v) => new DOMParser().parseFromString(text(v, 3000), 'text/html').body.textContent.replace(/\s+/g, ' ').trim().slice(0, 120);
+      for (const lang of ['de', 'en']) {
+        const mine = sights.filter((x) => x.url.startsWith(`https://${lang}.`)).slice(0, 45);
+        if (!mine.length) continue;
+        const ask = (params) => getJson(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&${new URLSearchParams(params)}`);
+        const titleOf = (x) => decodeURIComponent(x.url.split('/wiki/')[1]).replace(/_/g, ' ');
+        const pages = list(obj((await ask({ titles: mine.map(titleOf).join('|'), prop: 'pageimages', piprop: 'name', pilicense: 'free', pilimit: '50' })).query).pages);
+        const files = new Map(pages.filter((x) => /\.jpe?g$/i.test(text(x.pageimage))).map((x) => [x.title, x.pageimage.replace(/_/g, ' ')]));
+        if (!files.size) continue;
+        const info = list(obj((await ask({ titles: [...new Set(files.values())].map((f) => 'File:' + f).join('|'), prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: '330', iiextmetadatafilter: 'Artist|LicenseShortName' })).query).pages);
+        for (const x of mine) {
+          const file = files.get(titleOf(x));
+          const hit = file && list(info.find((i) => text(i.title).replace(/^[^:]+:/, '') === file)?.imageinfo)[0];
+          const src = text(hit?.thumburl, 900).split('?')[0];
+          const license = plain(hit?.extmetadata?.LicenseShortName?.value);
+          if (/^https:\/\/(thumb|upload)\.wikimedia\.org\/wikipedia\/commons\//.test(src) && license) x.pic = { src, file, artist: plain(hit.extmetadata.Artist?.value) || 'unbekannt', license: license === 'Public domain' ? 'gemeinfrei' : license };
+        }
+      }
+    }
+    function pictureCredits(sights) {
+      const shown = sights.filter((x) => x.pic);
+      if (!shown.length) return '';
+      return html`<details class="credits"><summary>Bildnachweise</summary><ul>${shown.map(({ name, pic }) => {
+        const url = LICENSE_URL(pic.license);
+        return html`<li>${name}: <a href="https://commons.wikimedia.org/wiki/File:${encodeURIComponent(pic.file.replace(/ /g, '_'))}" target="_blank" rel="noopener noreferrer">${pic.artist}</a>, ${url ? html`<a href="${url}" target="_blank" rel="noopener noreferrer">${pic.license}</a>` : pic.license}, Wikimedia Commons, Ausschnitt</li>`;
+      })}</ul></details>`;
+    }
+
+    /* --- Tagesablauf mit Stationen, gemeinsam für Must-sees und Touren ------------- */
+    /* Abgewählte Stationen, nur bis zum Schließen der App */
+    const skippedStops = new Set();
+    const clockAt = (min) => (min < 1440 ? `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}` : '');
+    const toMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+    const stayMinutes = (s) => s.minutes || SIGHT_KINDS.find((k) => k.id === s.kind)?.minutes || 60;
+    const lasting = (min) => (min < 90 ? `${Math.max(5, Math.round(min / 5) * 5)} Min.` : `${plainNum(Math.round(min / 30) / 2)} Std.`);
+    const legText = (leg) => html`<p class="stop-leg">${icon(leg.walk ? 'footprints' : 'car')}<span>etwa ${lasting(leg.minutes)} ${leg.walk ? 'zu Fuß' : 'mit Taxi oder Bahn'} · ${plainNum(Math.max(0.1, Math.round(leg.km * 10) / 10))} km</span></p>`;
+    /* stops: [{ s, key, time, leg, href }] */
+    const stopList = (stops) => html`<ol class="stops">${stops.map(({ s, key, time, leg, href }, i) => {
+      const on = !skippedStops.has(key);
+      return html`<li class="${on ? '' : 'off'}">
+        ${on && leg ? legText(leg) : ''}
+        <div class="stop-head"><b class="num">${on ? time : 'Weggelassen'}</b><span class="muted small">${on ? `etwa ${lasting(stayMinutes(s))}` : ''}</span>
+          <label class="check"><input type="checkbox" id="stop-${placeKey(key).replace(/[^a-z0-9]+/g, '-')}-${i}" data-change="stop-toggle" data-key="${key}"${on ? new Safe(' checked') : ''} aria-label="${s.name} besuchen">${icon('check')}</label></div>
+        <div class="stop-body"><span class="stop-pic">${icon('landmark')}${s.pic ? html`<img src="${s.pic.src}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
+          <div><h4><a href="${href}" target="_blank" rel="noopener noreferrer">${s.name}</a></h4>${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div></div></li>`;
+    })}</ol>`;
 
     /* --- Must-sees für den Reisezeitraum --------------------------------------------
        Für Städte in MUST_SEES gibt es eine von Hand geprüfte Liste (Stand Dezember 2026), überall sonst
        die am häufigsten verlinkten Wikipedia-Sehenswürdigkeiten der Stadt.
-       when: m = vormittags, n = nachmittags, e = abends, d = ganzer Tag. days: geöffnete Wochentage (0 = Sonntag). */
+       when: m = vormittags, s = Sonnenuntergang, n = nachmittags, e = abends, d = ganzer Tag. days: geöffnete Wochentage (0 = Sonntag). */
     const MUST_SEES = [{
-      match: /bangkok|krung thep/i,
+      place: 'Bangkok, Thailand', match: /bangkok|krung thep|suvarnabhumi|don mueang|\b(BKK|DMK)\b/i, near: 3,
       sights: [
-        { name: 'Großer Palast & Wat Phra Kaeo', maps: 'Grand Palace', also: ['grand palace', 'großer palast', 'königspalast', 'wat phra ka'], when: 'm', about: 'Der frühere Königspalast mit dem Tempel des Smaragd-Buddhas. Täglich ab 8:30 Uhr, letzter Einlass 15:30 Uhr. An Tagen mit königlichen Zeremonien geschlossen. Schultern und Knie bedecken.', lat: 13.7500, lon: 100.4914 },
-        { name: 'Wat Pho', also: ['liegender buddha', 'reclining buddha'], about: 'Tempel des riesigen liegenden Buddhas, zu Fuß vom Großen Palast erreichbar.', lat: 13.7465, lon: 100.4930 },
-        { name: 'Wat Arun', also: ['tempel der morgenröte', 'temple of dawn'], about: 'Der Tempel der Morgenröte am anderen Flussufer, mit der Fähre ab Tha Tien. Schließt gegen 18 Uhr.', lat: 13.7437, lon: 100.4889 },
-        { name: 'Chinatown (Yaowarat)', maps: 'Yaowarat Road', also: ['chinatown', 'yaowarat'], when: 'e', about: 'Garküchen und Leuchtreklamen, richtig los geht es erst nach Einbruch der Dunkelheit.', lat: 13.7406, lon: 100.5095 },
-        { name: 'Chatuchak-Wochenendmarkt', maps: 'Chatuchak Weekend Market', also: ['chatuchak', 'jatujak'], days: [6, 0], when: 'm', about: 'Einer der größten Märkte der Welt. Samstag und Sonntag, etwa 9 bis 18 Uhr.', lat: 13.7999, lon: 100.5500 },
-        { name: 'Jim-Thompson-Haus', maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], when: 'n', about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
-        { name: 'Wat Saket (Goldener Berg)', maps: 'Wat Saket Golden Mount', also: ['wat saket', 'golden mount', 'goldener berg'], about: 'Tempel auf einem Hügel mit Rundblick über die Altstadt. Täglich 7 bis 19 Uhr.', lat: 13.7538, lon: 100.5067 },
-        { name: 'Wat Traimit (Goldener Buddha)', maps: 'Wat Traimit', also: ['wat traimit', 'goldener buddha', 'golden buddha'], about: 'Große Buddha-Statue aus massivem Gold am Rand von Chinatown. Täglich 8 bis 17 Uhr.', lat: 13.7377, lon: 100.5137 },
-        { name: 'Asiatique The Riverfront', also: ['asiatique'], when: 'e', about: 'Abendlicher Markt mit Restaurants am Fluss. Gratis-Boot ab Sathorn Pier, neben der Station Saphan Taksin.', lat: 13.7045, lon: 100.5031 },
-        { name: 'Lumphini-Park', maps: 'Lumphini Park', also: ['lumphini', 'lumpini'], about: 'Grüne Pause mitten in der Stadt, am See leben große Warane.', lat: 13.7314, lon: 100.5414 },
-        { name: 'Erawan-Schrein', maps: 'Erawan Shrine', also: ['erawan shrine', 'erawan-schrein'], about: 'Viel besuchter Hindu-Schrein zwischen den Einkaufszentren.', lat: 13.7443, lon: 100.5405 },
-        { name: 'Ayutthaya (Tagesausflug)', maps: 'Ayutthaya Historical Park', also: ['ayutthaya'], when: 'd', far: true, about: 'Ruinen der alten Königsstadt, Welterbe rund 80 km nördlich. Mit Zug oder geführter Tour.', lat: 14.3569, lon: 100.5680 },
-        { name: 'Wat Benchamabophit (Marmortempel)', maps: 'Wat Benchamabophit', also: ['benchamabophit', 'marmortempel', 'marble temple'], about: 'Tempel aus weißem Marmor. Täglich 8 bis 17:30 Uhr.', lat: 13.7666, lon: 100.5141 },
-        { name: 'Khao San Road', also: ['khaosan', 'khao san'], when: 'e', about: 'Laute Ausgehmeile der Backpacker mit Bars, Musik und Snacks.', lat: 13.7590, lon: 100.4975 },
-        { name: 'Schwimmender Markt Taling Chan', maps: 'Taling Chan Floating Market', also: ['taling chan'], days: [6, 0], when: 'm', about: 'Kleiner schwimmender Markt am Stadtrand. Samstag und Sonntag, 8 bis 16:30 Uhr.', lat: 13.7766, lon: 100.4563 },
-        { name: 'Nationalmuseum Bangkok', maps: 'Bangkok National Museum', also: ['nationalmuseum', 'national museum'], days: [3, 4, 5, 6, 0], about: 'Kunst und Geschichte Thailands in einem früheren Palast. Montag und Dienstag geschlossen.', lat: 13.7576, lon: 100.4923 },
-        { name: 'Wat Suthat & Riesenschaukel', maps: 'Wat Suthat', also: ['wat suthat', 'riesenschaukel', 'giant swing'], about: 'Ruhiger Tempel mit großen Wandmalereien, davor die rote Riesenschaukel.', lat: 13.7513, lon: 100.5010 }
-      ].map((x) => ({ ...x, kind: '', url: '' }))
+        { name: 'Großer Palast & Wat Phra Kaeo', minutes: 120, pic: ['c/c7/0005574_-_Wat_Phra_Kaew_006.jpg', 'Preecha.MJ', 'CC BY-SA 4.0'], maps: 'Grand Palace', also: ['grand palace', 'großer palast', 'königspalast', 'wat phra ka'], when: 'm', about: 'Der frühere Königspalast mit dem Tempel des Smaragd-Buddhas. Täglich ab 8:30 Uhr, letzter Einlass 15:30 Uhr. An Tagen mit königlichen Zeremonien geschlossen. Schultern und Knie bedecken.', lat: 13.7500, lon: 100.4914 },
+        { name: 'Wat Pho', minutes: 75, pic: ['5/53/พระพุทธไสยาสวัดพระเชตุพน.jpg', 'Mastertongapollo', 'CC BY-SA 4.0'], also: ['liegender buddha', 'reclining buddha'], about: 'Tempel des riesigen liegenden Buddhas, zu Fuß vom Großen Palast erreichbar.', lat: 13.7465, lon: 100.4930 },
+        { name: 'Wat Arun', minutes: 60, pic: ['2/2a/เจดีย์ประธานทรงปรางค์วัดอรุณ2.jpg', 'Mastertongapollo', 'CC BY-SA 4.0'], also: ['tempel der morgenröte', 'temple of dawn'], about: 'Der Tempel der Morgenröte am anderen Flussufer, mit der Fähre ab Tha Tien. Schließt gegen 18 Uhr.', lat: 13.7437, lon: 100.4889 },
+        { name: 'Chinatown (Yaowarat)', minutes: 120, pic: ['9/9e/(2022)_ตึกแถวริมถนนเยาวราช_เขตสัมพันธวงศ์_กรุงเทพมหานคร_(4).jpg', 'กสิณธร ราชโอรส', 'CC BY-SA 4.0'], maps: 'Yaowarat Road', also: ['chinatown', 'yaowarat'], when: 'e', about: 'Garküchen und Leuchtreklamen, richtig los geht es erst nach Einbruch der Dunkelheit.', lat: 13.7406, lon: 100.5095 },
+        { name: 'Chatuchak-Wochenendmarkt', minutes: 150, pic: ['3/33/Bangkok_-_Jatujak_Market_02.JPG', 'Azreey', 'CC BY-SA 3.0'], maps: 'Chatuchak Weekend Market', also: ['chatuchak', 'jatujak'], days: [6, 0], when: 'm', about: 'Einer der größten Märkte der Welt. Samstag und Sonntag, etwa 9 bis 18 Uhr.', lat: 13.7999, lon: 100.5500 },
+        { name: 'Jim-Thompson-Haus', minutes: 75, pic: ['c/c0/Main_House_of_Jim_Thompson_photo_Don_Ramey_Logan.jpg', 'Don Ramey Logan', 'CC BY-SA 3.0'], maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], when: 'n', about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
+        { name: 'Wat Saket (Goldener Berg)', minutes: 60, pic: ['a/a4/วัดสระเกศ-2.jpg', 'BerryJ', 'CC BY-SA 4.0'], maps: 'Wat Saket Golden Mount', also: ['wat saket', 'golden mount', 'goldener berg'], about: 'Tempel auf einem Hügel mit Rundblick über die Altstadt. Täglich 7 bis 19 Uhr.', lat: 13.7538, lon: 100.5067 },
+        { name: 'Wat Traimit (Goldener Buddha)', minutes: 45, pic: ['7/79/0005387_-_Wat_Traimitr_Withayaram_003.jpg', 'Preecha.MJ', 'CC BY-SA 4.0'], maps: 'Wat Traimit', also: ['wat traimit', 'goldener buddha', 'golden buddha'], about: 'Große Buddha-Statue aus massivem Gold am Rand von Chinatown. Täglich 8 bis 17 Uhr.', lat: 13.7377, lon: 100.5137 },
+        { name: 'Asiatique The Riverfront', minutes: 120, pic: ['8/8b/Asiatique_(II).jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], also: ['asiatique'], when: 'e', about: 'Abendlicher Markt mit Restaurants am Fluss. Gratis-Boot ab Sathorn Pier, neben der Station Saphan Taksin.', lat: 13.7045, lon: 100.5031 },
+        { name: 'Lumphini-Park', minutes: 60, pic: ['3/3e/Aerial_view_of_Lumphini_Park.jpg', 'Terence Ong', 'CC BY 2.5'], maps: 'Lumphini Park', also: ['lumphini', 'lumpini'], about: 'Grüne Pause mitten in der Stadt, am See leben große Warane.', lat: 13.7314, lon: 100.5414 },
+        { name: 'Erawan-Schrein', minutes: 20, pic: ['b/bb/Erawan_statue_restored.jpg', 'Lerdsuwa', 'CC BY-SA 3.0'], maps: 'Erawan Shrine', also: ['erawan shrine', 'erawan-schrein'], about: 'Viel besuchter Hindu-Schrein zwischen den Einkaufszentren.', lat: 13.7443, lon: 100.5405 },
+        { name: 'Ayutthaya (Tagesausflug)', minutes: 480, pic: ['4/40/Buddha_head_in_bodhi_tree,_Wat_Mahathat.jpg', 'Jatoo', 'CC BY-SA 4.0'], maps: 'Ayutthaya Historical Park', also: ['ayutthaya'], when: 'd', far: true, about: 'Ruinen der alten Königsstadt, Welterbe rund 80 km nördlich. Mit Zug oder geführter Tour.', lat: 14.3569, lon: 100.5680 },
+        { name: 'Wat Benchamabophit (Marmortempel)', minutes: 45, pic: ['3/30/Wat_Benjamabophit1.jpg', 'Kriengsak Jirasirirojanakorn', 'CC BY-SA 4.0'], maps: 'Wat Benchamabophit', also: ['benchamabophit', 'marmortempel', 'marble temple'], about: 'Tempel aus weißem Marmor. Täglich 8 bis 17:30 Uhr.', lat: 13.7666, lon: 100.5141 },
+        { name: 'Khao San Road', minutes: 90, pic: ['4/4b/2016_Bangkok,_Dystrykt_Phra_Nakhon,_Ulica_Khaosan_(08).jpg', 'Marcin Konsek', 'CC BY-SA 4.0'], also: ['khaosan', 'khao san'], when: 'e', about: 'Laute Ausgehmeile der Backpacker mit Bars, Musik und Snacks.', lat: 13.7590, lon: 100.4975 },
+        { name: 'Schwimmender Markt Taling Chan', minutes: 120, pic: ['2/2f/Taling_Chan_floating_market.jpg', 'Paolobon140', 'CC0'], maps: 'Taling Chan Floating Market', also: ['taling chan'], days: [6, 0], when: 'm', about: 'Kleiner schwimmender Markt am Stadtrand. Samstag und Sonntag, 8 bis 16:30 Uhr.', lat: 13.7766, lon: 100.4563 },
+        { name: 'Nationalmuseum Bangkok', minutes: 120, pic: ['e/ec/Siwamok_Phiman_Hall_at_Noon.jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], maps: 'Bangkok National Museum', also: ['nationalmuseum', 'national museum'], days: [3, 4, 5, 6, 0], about: 'Kunst und Geschichte Thailands in einem früheren Palast. Montag und Dienstag geschlossen.', lat: 13.7576, lon: 100.4923 },
+        { name: 'Wat Suthat & Riesenschaukel', minutes: 45, pic: ['d/d0/(2019)_วัดสุทัศนเทพวรารามราชวรมหาวิหาร_4.jpg', 'PEAK99', 'CC BY-SA 4.0'], maps: 'Wat Suthat', also: ['wat suthat', 'riesenschaukel', 'giant swing'], about: 'Ruhiger Tempel mit großen Wandmalereien, davor die rote Riesenschaukel.', lat: 13.7513, lon: 100.5010 }
+      ]
+    }, {
+      place: 'Phuket, Thailand', match: /phuket|\bHKT\b/i, near: 7,
+      sights: [
+        { name: 'Altstadt von Phuket Town', minutes: 120, pic: ['8/87/Soi_Rommanee,_Phuket_Town.jpg', 'Christophe95', 'CC BY-SA 4.0'], maps: 'Phuket Old Town Thalang Road', also: ['phuket old town', 'altstadt von phuket', 'phuket town'], about: 'Bunte Häuser im sino-portugiesischen Stil, Cafés und Streetart rund um die Thalang Road.', lat: 7.8850, lon: 98.3890 },
+        { name: 'Big Buddha', minutes: 60, pic: ['5/56/The_Big_Buddha,_Phuket.jpg', 'Subhrajyoti07', 'CC BY-SA 4.0'], maps: 'Big Buddha Phuket', also: ['big buddha', 'großer buddha'], about: 'Die 45 Meter hohe weiße Statue mit Blick über die Insel, seit März 2026 wieder geöffnet. Täglich ab 9 Uhr, zeitig vor 18 Uhr da sein. Schultern und Knie bedecken, Affen nicht füttern.', lat: 7.8277, lon: 98.3128 },
+        { name: 'Promthep Cape zum Sonnenuntergang', minutes: 90, pic: ['5/53/Beautiful_Sunset_on_Promthep_Cape,_Phuket_island,_Thailand.jpg', 'Phuket@photographer.net', 'CC BY 2.0'], maps: 'Promthep Cape', also: ['promthep', 'phromthep'], when: 's', about: 'Der bekannteste Platz für den Sonnenuntergang, ganz im Süden. Mindestens 45 Minuten vorher da sein, es wird voll.', lat: 7.7587, lon: 98.3049 },
+        { name: 'Bucht von Phang Nga & James-Bond-Felsen (Tagestour)', minutes: 480, pic: ['e/e3/Isla_Tapu,_Phuket,_Tailandia,_2013-08-20,_DD_36.JPG', 'Diego Delso', 'CC BY-SA 3.0'], maps: 'James Bond Island', also: ['phang nga', 'phang-nga', 'james bond', 'james-bond'], when: 'd', far: true, about: 'Kalkfelsen im grünen Wasser, meist als geführte Bootstour mit Kanufahrt.', lat: 8.2745, lon: 98.5012 },
+        { name: 'Sunday Walking Street (Lard Yai)', minutes: 120, maps: 'Phuket Sunday Walking Street Thalang Road', also: ['lard yai', 'sunday walking', 'walking street phuket'], days: [0], when: 'e', about: 'Nachtmarkt mitten in der Altstadt, nur am Sonntag ab etwa 16 Uhr.', lat: 7.8850, lon: 98.3895 },
+        { name: 'Wat Chalong', minutes: 60, pic: ['8/84/Wat_chalong_pagoda.jpg', 'Lerdsuwa', 'CC BY-SA 3.0'], also: ['wat chalong', 'wat chaithararam'], about: 'Der wichtigste Tempel der Insel, täglich 7 bis 17 Uhr. Schultern und Knie bedecken.', lat: 7.8467, lon: 98.3369 },
+        { name: 'Phi-Phi-Inseln & Maya Bay (Tagestour)', minutes: 480, pic: ['3/34/Maya_Bay,_Thailand_by_Mike_Clegg_Photography.jpg', 'Mike Clegg', 'CC BY-SA 4.0'], maps: 'Maya Bay', also: ['phi phi', 'phi-phi', 'maya bay'], when: 'd', far: true, months: [1, 2, 3, 4, 5, 6, 7, 10, 11, 12], about: 'Berühmte Strände und Schnorchelplätze, mit dem Schnellboot. Maya Bay ist im August und September geschlossen.', lat: 7.6780, lon: 98.7660 },
+        { name: 'Aussichtspunkt Karon', minutes: 30, pic: ['6/64/Three_beaches.jpg', 'Frank Overzier', 'CC BY-SA 3.0'], maps: 'Karon Viewpoint', also: ['karon viewpoint', 'aussichtspunkt karon', 'three beaches'], about: 'Blick über die drei Buchten Kata Noi, Kata und Karon.', lat: 7.7977, lon: 98.3020 },
+        { name: 'Kata Beach', minutes: 120, pic: ['3/33/Kata_beach_morning_2.jpg', 'HutheMeow', 'CC BY-SA 4.0'], also: ['kata beach', 'strand von kata'], about: 'Breiter Badestrand im Südwesten. Bei roten Flaggen nicht ins Wasser.', lat: 7.8206, lon: 98.2976 },
+        { name: 'Naka-Wochenendmarkt', minutes: 90, maps: 'Naka Weekend Market', also: ['naka weekend', 'naka market', 'naka-wochenend'], days: [6, 0], when: 'e', about: 'Großer Markt mit Essen und Kleidung. Samstag und Sonntag ab 16 Uhr.', lat: 7.8790, lon: 98.3660 },
+        { name: 'Bangla Road in Patong', minutes: 90, pic: ['2/2c/Bangla_Road_Patong_Thajsko_2018_5.jpg', 'Karelj', 'gemeinfrei'], maps: 'Bangla Road Patong', also: ['bangla'], when: 'e', about: 'Die laute Partymeile der Insel, abends für Autos gesperrt.', lat: 7.8937, lon: 98.2965 },
+        { name: 'Similan-Inseln (Tagestour)', minutes: 540, pic: ['f/fb/Similan_Islands_Beach.jpg', 'Electrostatico', 'CC BY-SA 2.0'], maps: 'Similan Islands', also: ['similan'], when: 'd', far: true, months: [11, 12, 1, 2, 3, 4], about: 'Schnorcheln in sehr klarem Wasser. Nur von Mitte Oktober bis Mitte Mai geöffnet, früh buchen.', lat: 8.6550, lon: 97.6410 },
+        { name: 'Freedom Beach', minutes: 150, pic: ['b/b2/20221108_Freedom_Beach_auf_Phuket_(2).jpg', 'Joachim Lutz', 'CC BY-SA 4.0'], also: ['freedom beach'], about: 'Ruhiger Strand mit weißem Sand, erreichbar per Boot ab Patong oder über einen steilen Weg.', lat: 7.8757, lon: 98.2757 }
+      ]
     }];
+    MUST_SEES.forEach((x) => { x.sights = x.sights.map((y) => ({ ...y, kind: '', url: '', pic: y.pic && wikiPicture(...y.pic) })); });
     const SLOTS = ['09:00', '13:00', '15:30', '19:00'];
     const mustChoice = {};
+    const mustPins = {};
+    const mustPinKey = (t, city) => [t.id, city, t.start, t.end].join('|');
 
-    const mustCities = (t) => weatherPlaces(t);
+    /* Städte aus dem Reiseziel, dazu bekannte Städte aus Buchungen und Hotels. „Thailand“ allein wird dann nicht gebraucht. */
+    function mustCities(t) {
+      const cities = weatherPlaces(t);
+      const texts = [...t.bookings.flatMap((b) => (b.type === 'stay' ? [b.address, b.title] : BOOKING_TYPES[b.type].route ? [b.to, b.from] : [])), ...t.hotels.map((h) => h.address)].filter(Boolean);
+      const extra = MUST_SEES.filter((x) => !cities.some((c) => x.match.test(c)) && texts.some((v) => x.match.test(v))).map((x) => x.place);
+      const all = [...cities, ...extra];
+      return all.filter((c) => c.includes(',') || !all.some((o) => o !== c && o.toLowerCase().endsWith(', ' + c.toLowerCase())));
+    }
+    /* Alle Städte eines Tages, am Umzugstag beide. Leer, wenn unklar ist, wo man an dem Tag ist. */
+    function citiesOn(t, d) {
+      const cities = mustCities(t);
+      if (cities.length < 2) return cities;
+      const stays = hotelCards(t).map((h) => [h, stayOf(t, h)]).filter(([, b]) => isStayOn(b, d)).map(([h, b]) => `${h.address} ${b.address} ${b.title}`);
+      const byStay = cities.filter((c) => stays.some((v) => inCity(c, v)));
+      const byMove = citiesByMove(t, cities, d);
+      return [...new Set([...byMove, ...byStay])];
+    }
+    /* Ohne eigene Wahl unterwegs die Stadt von heute */
     function mustCity(t) {
       const cities = mustCities(t);
-      return cities.find((c) => c === mustChoice[t.id]) || cities[0];
+      return cities.find((c) => c === mustChoice[t.id]) || (phase(t) === 'now' && citiesOn(t, today()).at(-1)) || cities[0];
     }
     function mustSights(city) {
       const own = MUST_SEES.find((x) => x.match.test(city));
-      if (own) return { own: true, sights: own.sights };
+      if (own) return { own: true, near: own.near, sights: own.sights };
       const found = tourStore[placeKey(city)];
       if (!found) return null;
       let museums = 0;
-      return { own: false, sights: found.sights.filter((s) => s.kind !== 'museum' || ++museums <= 4).slice(0, 18) };
+      return { own: false, near: 3, sights: found.sights.filter((s) => s.kind !== 'museum' || ++museums <= 4).slice(0, 18) };
     }
     const plannedAs = (t, s) => t.activities.find((a) => {
       const title = `${a.title} ${a.place}`.toLowerCase();
@@ -1761,9 +1961,10 @@ if (typeof window === 'undefined') {
     /* Welche Tageszeiten wegen An- oder Weiterreise wegfallen. Nach der Ankunft bleiben 4 Stunden für
        Flughafen und Hotel, vor dem Abflug 3 Stunden plus der letzte Besuch. Ohne eingetragene Zeiten zählt bei
        kurzen Reisen der Anreisetag ab mittags und der Abreisetag bis mittags, bei längeren bleiben beide frei. */
-    function travelTaken(t, d) {
+    function travelTaken(t, d, city) {
       const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
       const trips = t.bookings.filter((b) => BOOKING_TYPES[b.type].route);
+      const others = mustCities(t).length > 1;
       const at = (key) => trips.map((b) => b[key]).filter((x) => x && x.slice(0, 10) === d).map((x) => minutes(x.slice(11))).sort((a, b) => a - b);
       const [away, home] = [at('start'), at('end')];
       const short = diffDays(t.start, t.end) < 5;
@@ -1776,8 +1977,16 @@ if (typeof window === 'undefined') {
       if (away.length || home.length) {
         const from = away.length ? away[0] - 330 : -Infinity;
         const to = home.length && d !== t.end ? home.at(-1) + 240 : Infinity;
+        if (others && away.length && home.length) {
+          /* Weiterreise in eine andere Stadt: vorher nur Ziele am alten Ort, danach nur am neuen */
+          const [old, fresh] = [citiesOn(t, d)[0], citiesOn(t, d).at(-1)];
+          if (old !== fresh) return cut((x) => (city === fresh ? x < to : x > from));
+        }
         return cut((x) => x > from && x < to);
       }
+      /* Umzug ohne eingetragene Zeiten: vormittags noch am alten Ort, ab 15 Uhr am neuen */
+      const both = citiesOn(t, d);
+      if (others && both.length > 1) return cut((x) => (city === both.at(-1) ? x < 900 : x > 720));
       return cut((x) => d === t.end && t.start !== t.end && (!short || x > 720));
     }
 
@@ -1786,39 +1995,47 @@ if (typeof window === 'undefined') {
       const data = mustSights(city);
       if (!data) return null;
       const several = mustCities(t).length > 1;
-      const days = tripDays(t).filter((d) => d >= today() && placesOn(t, d).includes(city)).map((date) => {
-        const taken = travelTaken(t, date);
+      const days = tripDays(t).filter((d) => d >= today() && (!several || citiesOn(t, d).includes(city))).map((date) => {
+        const taken = travelTaken(t, date, city);
         const busy = [...t.activities.filter((a) => a.date === date).map((a) => a.time), ...bookingEvents(t, date).map((x) => x.time)];
         busy.filter(Boolean).forEach((time) => { taken[time < '12:00' ? 0 : time < '15:00' ? 1 : time < '18:00' ? 2 : 3] = true; });
         busy.filter((time) => !time).forEach(() => { const i = taken.indexOf(false); if (i >= 0) taken[i] = true; });
         return { date, taken, items: [], weekday: toUTC(date).getUTCDay() };
       });
       const open = data.sights.filter((s) => !plannedAs(t, s));
+      const pins = mustPins[mustPinKey(t, city)];
       const left = new Set(open);
-      const slotsFor = (s) => (s.when === 'm' ? [0] : s.when === 'n' ? [1, 2] : s.when === 'e' ? [3] : [0, 1, 2]);
+      const slotsFor = (s) => (s.when === 'm' ? [0] : s.when === 's' ? [2] : s.when === 'n' ? [1, 2] : s.when === 'e' ? [3] : [0, 1, 2]);
       const slotOn = (day, s) => {
         if (s.days && !s.days.includes(day.weekday)) return -1;
+        if (s.months && !s.months.includes(Number(day.date.slice(5, 7)))) return -1;
         if (s.when === 'd') return day.taken.some((x, i) => x && i < 3) ? -1 : 0;
         return slotsFor(s).find((i) => !day.taken[i]) ?? -1;
       };
       const put = (day, s, i) => {
         if (s.when === 'd') day.taken[0] = day.taken[1] = day.taken[2] = true;
         day.taken[i] = true;
-        day.items.push({ s, time: SLOTS[i] });
+        day.items.push({ s, time: s.when === 's' ? '17:00' : SLOTS[i] });
         left.delete(s);
       };
+      /* Wurde schon ein Tag übernommen, bleiben die anderen Vorschläge, wie sie waren */
+      for (const [name, date] of pins || []) {
+        const s = open.find((x) => x.name === name);
+        const day = days.find((x) => x.date === date);
+        if (s && day && slotOn(day, s) >= 0) put(day, s, slotOn(day, s));
+      }
       const byDay = open.filter((s) => s.when !== 'e');
       const perDay = Math.max(2, Math.min(3, Math.ceil(byDay.length / Math.max(1, days.filter((d) => d.taken.includes(false)).length))));
       /* Zuerst, was nur an bestimmten Wochentagen geöffnet ist */
-      for (const s of open.filter((x) => x.days && x.days.length < 3)) {
+      if (!pins) for (const s of open.filter((x) => x.days && x.days.length < 3)) {
         const day = days.filter((d) => slotOn(d, s) >= 0).sort((a, b) => a.items.length - b.items.length)[0];
         if (day) put(day, s, slotOn(day, s));
       }
-      for (const day of days) {
+      if (!pins) for (const day of days) {
         /* Der Tag beginnt mit dem Wichtigsten, der Rest liegt möglichst in der Nähe */
         while (day.items.filter((x) => x.time !== SLOTS[3]).length < perDay) {
           const seed = day.items[0]?.s;
-          const next = [...left].find((s) => s.when !== 'e' && slotOn(day, s) >= 0 && (!seed || distance(seed, s) < 3));
+          const next = [...left].find((s) => s.when !== 'e' && slotOn(day, s) >= 0 && (!seed || distance(seed, s) < data.near));
           if (!next) break;
           put(day, next, slotOn(day, next));
           if (next.when === 'd') break;
@@ -1826,18 +2043,32 @@ if (typeof window === 'undefined') {
         if (!day.taken[3] && !day.items.some((x) => x.s.when === 'd')) {
           const near = day.items[0]?.s;
           const evenings = [...left].filter((s) => s.when === 'e');
-          const evening = evenings.find((s) => near && distance(near, s) < 3) || evenings[0];
+          const evening = evenings.find((s) => near && distance(near, s) < data.near) || evenings[0];
           if (evening) put(day, evening, 3);
         }
       }
       /* Was übrig ist, kommt auf den Tag, an dem schon etwas am nächsten liegt */
-      for (const s of [...left].filter((x) => x.when !== 'e' && x.when !== 'd')) {
+      if (!pins) for (const s of [...left].filter((x) => x.when !== 'e' && x.when !== 'd')) {
         const near = (day) => Math.min(99, ...day.items.map((x) => distance(x.s, s)));
         const day = days.filter((d) => slotOn(d, s) >= 0 && d.items.filter((x) => x.time !== SLOTS[3]).length < perDay && !d.items.some((x) => x.s.when === 'd')).sort((a, b) => near(a) - near(b))[0];
         if (day) put(day, s, slotOn(day, s));
       }
       days.forEach((day) => day.items.sort((a, b) => a.time.localeCompare(b.time)));
-      return { ...data, several, days: days.filter((d) => d.items.length), rest: [...left], planned: data.sights.filter((s) => plannedAs(t, s)) };
+      const unclear = several && !tripDays(t).some((d) => citiesOn(t, d).includes(city));
+      return { ...data, several, unclear, days: days.filter((d) => d.items.length), rest: [...left], planned: data.sights.filter((s) => plannedAs(t, s)) };
+    }
+
+    const mustStopKey = (t, date, s) => `${t.id}|${date}|${s.name}`;
+    const mustPicked = (t, d) => d.items.filter((x) => !skippedStops.has(mustStopKey(t, d.date, x.s)));
+    /* Übernimmt die gewählten Stationen eines Tages */
+    function mustDay(t, date) {
+      const city = mustCity(t);
+      const plan = mustPlan(t, city);
+      const day = plan.days.find((d) => d.date === date);
+      const picked = day ? mustPicked(t, day) : [];
+      if (!picked.length) return;
+      mustPins[mustPinKey(t, city)] = plan.days.flatMap((d) => (d === day ? picked : d.items).map((x) => [x.s.name, d.date]));
+      removeWithUndo(`${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })} im Tagesplan`, () => { t.activities.push(...picked.map((x) => mustActivity(city, x.s, date, x.time))); });
     }
 
     const mustPlace = (city, s) => `${s.maps || s.name}, ${city}`.slice(0, 300);
@@ -1858,42 +2089,55 @@ if (typeof window === 'undefined') {
           <p class="muted small">Dafür wird der Ort einmal bei Open-Meteo und bei Wikipedia nachgeschlagen.</p>`;
       }
       const count = plan.days.reduce((n, d) => n + d.items.length, 0);
+      const chosen = plan.days.reduce((n, d) => n + mustPicked(t, d).length, 0);
       const link = (s) => html`<a href="${mapsUrl(mustPlace(city, s))}" target="_blank" rel="noopener noreferrer">${s.name}</a>`;
-      const add = (s, date) => html`<button class="icon-btn" data-action="must-add" data-name="${s.name}" data-date="${date}" aria-label="${s.name} in den Tagesplan">${icon('calendar-plus')}</button>`;
+      const add = (s) => html`<button class="icon-btn" data-action="must-add" data-name="${s.name}" aria-label="${s.name} in den Tagesplan">${icon('calendar-plus')}</button>`;
       return html`${picker}${error}
         ${count ? html`<p class="muted">${plural(count, 'Vorschlag', 'Vorschläge')} für deine Reise vom ${fmtRange(t.start, t.end)}, auf freie Tageszeiten verteilt. Flüge und Züge aus der Übersicht sind berücksichtigt. Was du schon geplant hast, bleibt unverändert.</p>
-          <button class="btn primary" id="must-all" data-action="must-all">${icon('calendar-plus')} Alle in den Tagesplan</button>
-          <div class="tours must">${plan.days.map((d) => html`<article class="panel"><h3>${fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
-            <ul>${d.items.map(({ s, time }) => html`<li><span class="act-time">${time}</span><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s, d.date)}</li>`)}</ul></article>`)}</div>`
-          : html`<p class="empty">${phase(t) === 'past' ? 'Diese Reise ist schon vorbei.' : plan.rest.length ? 'In deinem Zeitraum ist keine freie Tageszeit mehr übrig. Unten kannst du trotzdem etwas auswählen.' : plan.planned.length ? 'Alle Must-sees stehen schon in deinem Tagesplan.' : 'Hier wurden keine Sehenswürdigkeiten gefunden.'}</p>`}
-        ${plan.rest.length && phase(t) !== 'past' ? html`<details class="must-more"><summary>Wenn noch Zeit ist (${plan.rest.length})</summary><ul class="must">${plan.rest.map((s) => html`<li><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s, '')}</li>`)}</ul></details>` : ''}
+          <button class="btn primary" id="must-all" data-action="must-all"${chosen ? '' : new Safe(' disabled')}>${icon('calendar-plus')} ${chosen === count ? 'Alle' : `${chosen} von ${count}`} in den Tagesplan</button>
+          <p class="muted small">Stationen, die du nicht willst, einfach abwählen. Zeiten und Wege sind geschätzt.</p>
+          <div class="tours must-days">${plan.days.map((d) => {
+            const picked = mustPicked(t, d);
+            const hotel = hotelCards(t).filter((h) => h.address && isStayOn(stayOf(t, h), d.date)).at(-1);
+            const links = stopRoutes([hotel?.address, ...picked.map((x) => mustPlace(city, x.s))]);
+            const legs = new Map(picked.map((x, i) => [x.s, i && !x.s.far && !picked[i - 1].s.far ? legBetween(picked[i - 1].s, x.s) : null]));
+            const last = picked.at(-1);
+            return html`<article class="panel tour"><h3>${fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+              <p class="muted small num">${last ? `${plural(picked.length, 'Station', 'Stationen')} · ${picked[0].time} bis etwa ${clockAt(roundFive(toMinutes(last.time) + stayMinutes(last.s))) || 'Mitternacht'} Uhr` : 'Keine Station ausgewählt'}</p>
+              ${stopList(d.items.map(({ s, time }) => ({ s, time, key: mustStopKey(t, d.date, s), leg: legs.get(s), href: mapsUrl(mustPlace(city, s)) })))}
+              <div class="row"><button class="btn" id="must-day-${d.date}" data-action="must-day" data-date="${d.date}"${picked.length ? '' : new Safe(' disabled')}>${icon('calendar-plus')} Tag übernehmen</button>
+                ${links.map((url, k) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} Route${links.length > 1 ? `, Teil ${k + 1}` : ''}</a>`)}</div></article>`;
+          })}</div>`
+          : html`<p class="empty">${phase(t) === 'past' ? 'Diese Reise ist schon vorbei.' : plan.unclear ? `Noch ist nicht klar, an welchen Tagen du in ${name} bist. Trage in der Übersicht deine Unterkunft oder den Flug dorthin ein, dann werden die Vorschläge passend verteilt.` : plan.rest.length ? 'In deinem Zeitraum ist keine freie Tageszeit mehr übrig. Unten kannst du trotzdem etwas auswählen.' : plan.planned.length ? 'Alle Must-sees stehen schon in deinem Tagesplan.' : 'Hier wurden keine Sehenswürdigkeiten gefunden.'}</p>`}
+        ${plan.rest.length && phase(t) !== 'past' ? html`<details class="must-more"><summary>Wenn noch Zeit ist (${plan.rest.length})</summary><ul class="must">${plan.rest.map((s) => html`<li><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s)}</li>`)}</ul></details>` : ''}
         ${plan.planned.length ? html`<p class="muted small">Schon im Tagesplan: ${plan.planned.map((s) => s.name).join(', ')}</p>` : ''}
         ${plan.own ? html`<p class="muted small">Auswahl von Claude, Stand Dezember 2026. Öffnungszeiten können sich ändern, prüfe sie kurz vorher.${/bangkok/i.test(city) ? html` Für den Großen Palast hilft die <a href="https://www.royalgrandpalace.th/" target="_blank" rel="noopener noreferrer">offizielle Seite</a>.` : ''}</p>`
-          : html`<p class="muted small">Ausgewählt danach, wie oft Wikipedia sie erwähnt. Öffnungszeiten sind nicht berücksichtigt. Quelle: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>)</p>`}`;
+          : html`<p class="muted small">Ausgewählt danach, wie oft Wikipedia sie erwähnt. Öffnungszeiten sind nicht berücksichtigt. Quelle: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>)</p>`}
+        ${pictureCredits(plan.days.flatMap((d) => d.items.map((x) => x.s)))}`;
     }
 
     function mustAll(t) {
       const city = mustCity(t);
       const plan = mustPlan(t, city);
-      const items = plan.days.flatMap((d) => d.items.map((x) => mustActivity(city, x.s, d.date, x.time)));
+      const items = plan.days.flatMap((d) => mustPicked(t, d).map((x) => mustActivity(city, x.s, d.date, x.time)));
+      if (!items.length) return;
       removeWithUndo(`${plural(items.length, 'Must-see', 'Must-sees')} im Tagesplan`, () => { t.activities.push(...items); });
     }
-    function mustAdd(t, name, date) {
+    function mustAdd(t, name) {
       const city = mustCity(t);
       const plan = mustPlan(t, city);
       const s = plan.sights.find((x) => x.name === name);
       if (!s) return;
-      const hit = plan.days.find((d) => d.date === date)?.items.find((x) => x.s === s);
-      if (hit) { removeWithUndo(`${s.name} im Tagesplan`, () => { t.activities.push(mustActivity(city, s, date, hit.time)); }); return; }
       openDialog({
         title: s.name,
         submit: 'In den Tagesplan',
         body: html`${s.days ? html`<p>Geöffnet: ${mustWeekdays(s)}</p>` : ''}<div class="fields">
           ${field('Tag', 'date', phase(t) === 'now' ? today() : t.start, { type: 'date', half: true, min: t.start, max: t.end })}
-          ${field('Uhrzeit', 'time', s.when === 'e' ? '19:00' : '10:00', { type: 'time', half: true })}</div>`,
+          ${field('Uhrzeit', 'time', s.when === 'e' ? '19:00' : s.when === 's' ? '17:00' : '10:00', { type: 'time', half: true })}</div>`,
         onSubmit(f) {
           if (!isDate(f.date) || f.date < t.start || f.date > t.end) return [`Bitte wähle einen Tag zwischen ${fmtDate(t.start)} und ${fmtDate(t.end)}.`, 'date'];
           if (s.days && !s.days.includes(toUTC(f.date).getUTCDay())) return [`An diesem Wochentag ist geschlossen. Geöffnet: ${mustWeekdays(s)}.`, 'date'];
+          if (s.months && !s.months.includes(Number(f.date.slice(5, 7)))) return ['In diesem Monat ist dort geschlossen.', 'date'];
           closeDialog();
           removeWithUndo(`${s.name} im Tagesplan`, () => { t.activities.push(mustActivity(city, s, f.date, isTime(f.time) ? f.time : '')); });
         }
@@ -1902,7 +2146,8 @@ if (typeof window === 'undefined') {
 
     function tourForm(t, id) {
       const spot = currentSpot(t);
-      const tour = buildTours(tourStore[spotKey(spot)]).find((x) => x.id === id);
+      const home = tourStore[spotKey(spot)];
+      const tour = pickedTour(t, home, buildTours(home).find((x) => x.id === id));
       const stay = spot.stay?.start ? addDays(spot.stay.start.slice(0, 10), 1) : '';
       const first = phase(t) === 'now' ? today() : stay >= t.start && stay <= t.end ? stay : t.start;
       openDialog({
@@ -1921,8 +2166,7 @@ if (typeof window === 'undefined') {
           removeWithUndo(`Tour am ${fmt(f.date, { weekday: 'long', day: 'numeric', month: 'long' })} eingetragen`, () => {
             for (const s of tour.stops) {
               /* Auf 5 Minuten runden, nach Mitternacht ohne Uhrzeit */
-              const at = Math.round((h * 60 + m + s.after) / 5) * 5;
-              const time = at < 1440 ? `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}` : '';
+              const time = clockAt(roundFive(h * 60 + m + s.after));
               t.activities.push({ id: uid(), date: f.date, time, title: s.name, place: stopPlace(t, spot, s).slice(0, 300), note: s.about, done: false, url: '', tip: '' });
             }
           });
@@ -2624,7 +2868,7 @@ ${JSON.stringify([example], null, 2)}`;
         body: html`<label class="field"><span>Notizen</span><textarea id="diary-text" maxlength="5000" placeholder="Was war heute schön?">${diaryText(t, d)}</textarea><small>Wird beim Tippen gespeichert.</small></label>
           <div class="photos" data-photos="${d}" hidden></div>
           <label class="btn photo-add">${icon('camera')} Fotos hinzufügen<input type="file" id="photo-input" accept="image/*" multiple></label>
-          <p class="muted small">Fotos bleiben nur auf diesem Gerät. Sie stecken nicht in der Sicherung und werden beim Teilen nicht mitgeschickt. Behalte die Originale in deiner Galerie.</p>`
+          <p class="muted small">Fotos bleiben nur auf diesem Gerät. Beim Teilen werden sie nicht mitgeschickt. In die Sicherung kommen sie nur, wenn du dort den Haken setzt. Behalte die Originale in deiner Galerie.</p>`
       });
       diaryDay = d;
       paintPhotos();
@@ -2734,6 +2978,64 @@ ${JSON.stringify([example], null, 2)}`;
       const json = JSON.stringify({ app: 'reiseplaner', version: DATA_VERSION, kind, exportedAt: new Date().toISOString(), ...extra, trips }, null, 2);
       const name = kind === 'trip' ? `reise-${slug(tripName(trips[0]))}` : `reiseplaner-backup-${today()}`;
       return { json, name };
+    }
+
+    /* Sicherung mit Fotos. Wird in Stücken zusammengesetzt, damit auch viele Fotos in den Speicher passen. */
+    const toBase64 = (blob) => new Promise((ok, no) => {
+      const reader = new FileReader();
+      reader.onload = () => ok(reader.result.slice(reader.result.indexOf(',') + 1));
+      reader.onerror = () => no(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    async function allPhotos() {
+      const known = new Set(state.trips.map((t) => t.id));
+      return (await asPromise((await photoStore()).getAll())).filter((x) => known.has(x.trip));
+    }
+    async function backupFile() {
+      const data = exportData(state.trips, 'backup');
+      if (!$('form', dialog)?.elements.photos?.checked) return data;
+      const parts = [];
+      for (const x of await allPhotos()) {
+        const { blob, ...rest } = x;
+        parts.push((parts.length ? ',\n' : '') + JSON.stringify({ ...rest, data: await toBase64(blob) }));
+      }
+      const head = data.json.replace(/\s*\}\s*$/, '');
+      return { ...data, name: data.name + '-mit-fotos', json: new Blob([head, ',\n  "photos": [\n', ...parts, ']\n}'], { type: 'application/json' }) };
+    }
+    /* Nur Angaben zeigen, wenn es Fotos gibt */
+    async function paintPhotoOption() {
+      try {
+        const photos = await allPhotos();
+        const box = $('#photo-option');
+        if (!box || !photos.length) return;
+        const mb = photos.reduce((n, x) => n + x.blob.size, 0) * 4 / 3 / 1048576;
+        box.innerHTML = html`<label class="tick"><input type="checkbox" name="photos"><span>${plural(photos.length, 'Tagebuch-Foto', 'Tagebuch-Fotos')} mitsichern<br><span class="muted small">Die Datei wird dadurch etwa ${mb < 1 ? 'ein' : plainNum(Math.round(mb))} MB größer.</span></span></label>`;
+      } catch { /* dann ohne Fotos */ }
+    }
+    /* Fotos aus einer Sicherung. Vorhandene bleiben, wie sie sind. */
+    function readPhotos(raw) {
+      return list(raw).flatMap((x) => {
+        try {
+          if (!isDate(x.date) || !text(x.id) || !text(x.trip) || typeof x.data !== 'string') return [];
+          const bytes = Uint8Array.from(atob(x.data), (c) => c.charCodeAt(0));
+          if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return [];
+          return [{ id: text(x.id), trip: text(x.trip), date: x.date, at: number(x.at), blob: new Blob([bytes], { type: 'image/jpeg' }) }];
+        } catch { return []; }
+      });
+    }
+    async function restorePhotos(photos) {
+      let added = 0;
+      try {
+        const have = new Set(await asPromise((await photoStore()).getAllKeys()));
+        for (const x of photos) {
+          if (have.has(x.id)) continue;
+          await asPromise((await photoStore('readwrite')).add(x));
+          added++;
+        }
+      } catch {
+        toast(`Deine Reisen sind importiert, aber nur ${added} von ${photos.length} Fotos. Wahrscheinlich fehlt Speicherplatz.`);
+      }
+      paintPhotos();
     }
 
     function download({ json, name, ics }) {
@@ -2918,10 +3220,11 @@ ${JSON.stringify([example], null, 2)}`;
         body: html`
           <p>Deine Reisen liegen nur in diesem Browser. Werden die Browserdaten gelöscht, sind sie weg. Sichere sie deshalb ab und zu.</p>
           <p class="muted small">Letzte Sicherung: ${backupInfo().at ? new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric' }).format(backupInfo().at) : 'noch keine'}</p>
-          <div class="choice"><h3>Alles sichern</h3><p>${state.trips.length ? `${plural(state.trips.length, 'Reise', 'Reisen')} in einer Datei, zum Aufbewahren oder für dein anderes Gerät. Tagebuch-Fotos sind nicht dabei.` : 'Du hast noch keine Reisen.'}</p>${state.trips.length ? shareButtons('all') : ''}</div>
+          <div class="choice"><h3>Alles sichern</h3><p>${state.trips.length ? `${plural(state.trips.length, 'Reise', 'Reisen')} in einer Datei, zum Aufbewahren oder für dein anderes Gerät.` : 'Du hast noch keine Reisen.'}</p><div id="photo-option"></div>${state.trips.length ? shareButtons('all') : ''}</div>
           <div class="choice"><h3>Datei importieren</h3><p>Eine einzelne Reise oder ein komplettes Backup.</p>
             <button type="button" class="btn" data-action="import">${icon('upload')} Datei auswählen</button></div>`
       });
+      paintPhotoOption();
     }
 
     /* Was beim Teilen bewusst weggelassen wurde, darf beim Aktualisieren nichts Vorhandenes löschen */
@@ -2946,6 +3249,7 @@ ${JSON.stringify([example], null, 2)}`;
       let trips;
       let kind;
       let omitted;
+      let photos;
       try {
         const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
         if (data.app !== 'reiseplaner' || !Array.isArray(data.trips)) throw new Error('format');
@@ -2958,6 +3262,7 @@ ${JSON.stringify([example], null, 2)}`;
         omitted = Array.isArray(data.omitted) ? data.omitted : [];
         trips = data.trips.map(normalizeTrip).filter(Boolean);
         if (!trips.length) throw new Error('leer');
+        photos = kind === 'backup' ? readPhotos(data.photos) : [];
       } catch {
         closeDialog();
         toast('Diese Datei enthält keine lesbaren Reisen.');
@@ -2966,14 +3271,14 @@ ${JSON.stringify([example], null, 2)}`;
       const known = trips.filter((t) => state.trips.some((x) => x.id === t.id)).length;
       const names = trips.slice(0, 5).map(tripName).join(', ') + (trips.length > 5 ? ' …' : '');
       const canReplaceAll = kind === 'backup' && state.trips.length > 0;
-      if (!known && !canReplaceAll) { applyImport(trips, 'update', omitted); return; }
+      if (!known && !canReplaceAll) { applyImport(trips, 'update', omitted, photos); return; }
 
       const radio = (value, title, info, checked) => html`<label class="tick"><input type="radio" name="mode" value="${value}"${checked ? new Safe(' checked') : ''}><span>${title}<br><span class="muted small">${info}</span></span></label>`;
       openDialog({
         title: 'Import',
         submit: 'Importieren',
         body: html`
-          <p class="wrap-any">Gefunden: ${names}</p>
+          <p class="wrap-any">Gefunden: ${names}${photos.length ? ` und ${plural(photos.length, 'Foto', 'Fotos')}` : ''}</p>
           <div class="choice">
             ${known
               ? radio('update', 'Vorhandene Reisen aktualisieren', `${plural(known, 'Reise gibt', 'Reisen geben')} es hier schon. ${known === 1 ? 'Sie wird' : 'Sie werden'} durch den Stand aus der Datei ersetzt.${omitted.length ? ' Was beim Teilen weggelassen wurde, bleibt bei dir erhalten.' : ''}`, true)
@@ -2981,21 +3286,23 @@ ${JSON.stringify([example], null, 2)}`;
             ${known ? radio('copy', 'Als Kopie hinzufügen', 'Deine bisherigen Reisen bleiben unverändert.') : ''}
             ${canReplaceAll ? radio('replace', 'Alles ersetzen', 'Alle Reisen auf diesem Gerät werden entfernt und durch das Backup ersetzt.') : ''}
           </div>`,
-        onSubmit(f) { closeDialog(); applyImport(trips, f.mode, omitted); }
+        onSubmit(f) { closeDialog(); applyImport(trips, f.mode, omitted, photos); }
       });
     }
 
-    function applyImport(trips, mode, omitted) {
+    function applyImport(trips, mode, omitted, photos = []) {
       closeDialog();
+      const copies = {};
       removeWithUndo(`${plural(trips.length, 'Reise', 'Reisen')} importiert`, () => {
         if (mode === 'replace') { state.trips = trips; return; }
         for (const t of trips) {
           const i = state.trips.findIndex((x) => x.id === t.id);
           if (i < 0) state.trips.push(t);
-          else if (mode === 'copy') state.trips.push({ ...t, id: uid(), title: `${tripName(t)} (Kopie)` });
+          else if (mode === 'copy') { copies[t.id] = uid(); state.trips.push({ ...t, id: copies[t.id], title: `${tripName(t)} (Kopie)` }); }
           else state.trips[i] = keepOmitted(t, state.trips[i], omitted);
         }
       });
+      if (photos.length) restorePhotos(photos.map((x) => (copies[x.trip] ? { ...x, id: uid(), trip: copies[x.trip] } : x)));
     }
 
     /* --- Aktionen ------------------------------------------------------------- */
@@ -3018,8 +3325,18 @@ ${JSON.stringify([example], null, 2)}`;
       'trip-delete': (el) => deleteTrip(byId(state.trips, el.dataset.id)),
       'trip-send': () => share(tripExport()),
       'trip-download': () => download(tripExport()),
-      async 'all-send'() { if (await share(exportData(state.trips, 'backup'))) { setBackupInfo({ at: Date.now() }); render(); } },
-      'all-download'() { download(exportData(state.trips, 'backup')); setBackupInfo({ at: Date.now() }); render(); },
+      async 'all-send'() {
+        try {
+          if (await share(await backupFile())) { setBackupInfo({ at: Date.now() }); render(); }
+        } catch { toast('Die Fotos konnten nicht gelesen werden. Sichere ohne Fotos.'); }
+      },
+      async 'all-download'() {
+        try {
+          download(await backupFile());
+          setBackupInfo({ at: Date.now() });
+          render();
+        } catch { toast('Die Fotos konnten nicht gelesen werden. Sichere ohne Fotos.'); }
+      },
       'backup-later'() { setBackupInfo({ later: Date.now() + 14 * 864e5 }); render(); },
       'booking-new': (el, t) => bookingForm(t, null, el.dataset.type),
       'booking-edit': (el, t) => bookingForm(t, byId(t.bookings, el.dataset.id)),
@@ -3071,7 +3388,8 @@ ${JSON.stringify([example], null, 2)}`;
       'must-load': (_, t) => { loadTours(t, { place: mustCity(t) }); },
       'must-city': (el, t) => { mustChoice[t.id] = el.dataset.place; paintTours(); $(`#${el.id}`)?.focus(); },
       'must-all': (_, t) => mustAll(t),
-      'must-add': (el, t) => mustAdd(t, el.dataset.name, el.dataset.date),
+      'must-add': (el, t) => mustAdd(t, el.dataset.name),
+      'must-day': (el, t) => mustDay(t, el.dataset.date),
       'tours-load': (_, t) => { loadTours(t, currentSpot(t)); },
       'tour-plan': (el, t) => tourForm(t, el.dataset.id),
       'tip-new': (_, t) => tipForm(t),
@@ -3182,6 +3500,9 @@ ${JSON.stringify([example], null, 2)}`;
         t.language = el.value;
         save();
         $('#phrases').innerHTML = phrasesView(el.value);
+      } else if (el.dataset.change === 'stop-toggle') {
+        if (el.checked) skippedStops.delete(el.dataset.key); else skippedStops.add(el.dataset.key);
+        paintTours();
       } else if (el.dataset.change === 'activity-toggle') {
         byId(t.activities, el.id.slice(2)).done = el.checked;
         commit();
@@ -3222,6 +3543,9 @@ ${JSON.stringify([example], null, 2)}`;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); refreshWeather(); } });
 
     load();
+    /* Beim Öffnen während einer Reise direkt zum heutigen Tag. Der Pfeil oben links führt zu allen Reisen. */
+    const running = state.trips.filter((t) => phase(t) === 'now');
+    if (running.length === 1 && /^#?\/?$/.test(location.hash)) history.replaceState(null, '', `#/reise/${running[0].id}/uebersicht`);
     render();
     cleanPhotos();
     setInterval(tick, 1000);

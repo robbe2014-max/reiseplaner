@@ -475,6 +475,20 @@ textarea.low { min-height: 68px; }
 .tour .btn { padding: 6px 14px; font-size: .875rem; }
 .tour-foot { margin-top: 14px; }
 #must { margin-top: 12px; }
+#city-pick .places { margin: 0 0 14px; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); align-items: start; gap: 10px; margin: 12px 0; }
+.themes > .panel { margin: 0; padding: 0; }
+.theme > summary { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; list-style: none; border-radius: inherit; }
+.theme > summary::-webkit-details-marker { display: none; }
+.theme > summary > .stop-pic { width: 84px; aspect-ratio: 1; }
+.theme > summary > .icon { flex: none; color: var(--muted); }
+.theme[open] > summary > .icon { transform: rotate(180deg); }
+.theme-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.theme-text > b { line-height: 1.3; overflow-wrap: anywhere; }
+.theme-price { font-weight: 600; }
+.theme-fit { color: var(--muted); }
+.theme-fit.ok { color: var(--accent); }
+.theme > .tour { padding: 0 14px 14px; border-top: 1px solid var(--line); }
 #must > .btn { margin: 10px 0; }
 .must { margin: 8px 0 14px; }
 .must li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; }

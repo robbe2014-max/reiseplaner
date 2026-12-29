@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v15';
+  const CACHE = 'reiseplaner-v16';
   const PICTURES = 'rp-bilder';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
@@ -92,6 +92,7 @@ if (typeof window === 'undefined') {
 
     /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
     const ICONS = {
+      'chevron-down': '<path d="m6 9 6 6 6-6"/>',
       'plane': '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2"/>',
       'bed-double': '<path d="M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8"/><path d="M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/><path d="M12 4v6"/><path d="M2 18h20"/>',
       'train-front': '<path d="M8 3.1V7a4 4 0 0 0 8 0V3.1"/><path d="m9 15-1-1"/><path d="m15 15 1-1"/><path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z"/><path d="m8 19-2 3"/><path d="m16 19 2 3"/>',
@@ -1529,7 +1530,9 @@ if (typeof window === 'undefined') {
       const tourCity = (spot.place || currentPlace(t) || searchPlaces(t.destination)[0]).split(',')[0];
       return html`
         <div class="page-head"><h1>Touren</h1></div>
-        <section>
+        <div id="city-pick">${cityPicker(t)}</div>
+        <section id="themes">${themesView(t)}</section>
+        <section class="section">
           <h2>Must-sees für deine Reisetage</h2>
           <div id="must">${mustView(t)}</div>
         </section>
@@ -1697,14 +1700,16 @@ if (typeof window === 'undefined') {
       { id: 'halb', title: 'Halbtagestour zu Fuß', radius: 3, maxKm: 6, stops: 5, maxMinutes: 330, foot: true },
       { id: 'tag', title: 'Tagestour zu den Highlights', radius: 12, maxKm: 30, stops: 6, maxMinutes: 600 },
       { id: 'kultur', title: 'Museen, Schlösser & Burgen', radius: 12, maxKm: 25, stops: 4, maxMinutes: 480, kinds: ['museum', 'castle'] },
-      { id: 'natur', title: 'Parks, Strand & Natur', radius: 25, maxKm: 50, stops: 4, maxMinutes: 480, kinds: ['nature'] }
+      { id: 'natur', title: 'Parks, Strand & Natur', radius: 25, maxKm: 50, stops: 4, maxMinutes: 480, kinds: ['nature'] },
+      { id: 'sakral', title: 'Tempel, Kirchen & Klöster', radius: 12, maxKm: 25, stops: 4, maxMinutes: 420, kinds: ['sacred'] },
+      { id: 'mehr', title: 'Noch mehr entdecken', radius: 12, maxKm: 25, stops: 5, maxMinutes: 480 }
     ];
     /* Ankunftszeit je Station in Minuten ab Start und Gesamtdauer. Wege sind länger als die Luftlinie.
        Zu Fuß 4,5 km/h, sonst 15 km/h plus Warten. */
-    const legBetween = (a, b, foot) => {
+    const legBetween = (a, b, foot, speed = 15) => {
       const km = distance(a, b) * 1.3;
       const walk = !!foot || km <= 1.2;
-      return { km, walk, minutes: Math.round(walk ? (km / 4.5) * 60 : (km / 15) * 60 + 10) };
+      return { km, walk, minutes: Math.round(walk ? (km / 4.5) * 60 : (km / speed) * 60 + 10) };
     };
     function schedule(home, plan, stops) {
       let clock = 0;
@@ -1810,7 +1815,11 @@ if (typeof window === 'undefined') {
       const focusId = document.activeElement?.id;
       const box = $('#tours');
       if (trip && box) box.innerHTML = toursView(trip);
-      if (trip && $('#must')) $('#must').innerHTML = mustView(trip);
+      if (trip && $('#must')) {
+        $('#must').innerHTML = mustView(trip);
+        $('#themes').innerHTML = themesView(trip);
+        $('#city-pick').innerHTML = cityPicker(trip);
+      }
       hideBrokenPictures();
       if (focusId && focusId !== document.activeElement?.id) document.getElementById(focusId)?.focus({ preventScroll: true });
     }
@@ -1864,7 +1873,7 @@ if (typeof window === 'undefined') {
       let hit = s;
       if (s.price === undefined) {
         const name = s.name.toLowerCase();
-        hit = MUST_SEES.flatMap((x) => x.sights).find((x) => !x.far && distance(x, s) < 2 && (x.name.toLowerCase() === name || (x.also || []).some((a) => name.includes(a))));
+        hit = MUST_SEES.flatMap((x) => [...x.sights, ...x.extra]).find((x) => !x.far && distance(x, s) < 2 && (x.name.toLowerCase() === name || (x.also || []).some((a) => name.includes(a))));
       }
       if (!hit || hit.price === undefined) return null;
       const [low, high = low] = [hit.price].flat();
@@ -1904,7 +1913,7 @@ if (typeof window === 'undefined') {
     const toMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
     const stayMinutes = (s) => s.minutes || SIGHT_KINDS.find((k) => k.id === s.kind)?.minutes || 60;
     const lasting = (min) => (min < 90 ? `${Math.max(5, Math.round(min / 5) * 5)} Min.` : `${plainNum(Math.round(min / 30) / 2)} Std.`);
-    const legText = (leg) => html`<p class="stop-leg">${icon(leg.walk ? 'footprints' : 'car')}<span>etwa ${lasting(leg.minutes)} ${leg.walk ? 'zu Fuß' : 'mit Taxi oder Bahn'} · ${plainNum(Math.max(0.1, Math.round(leg.km * 10) / 10))} km</span></p>`;
+    const legText = (leg) => html`<p class="stop-leg">${icon(leg.walk ? 'footprints' : 'car')}<span>etwa ${lasting(leg.minutes)} ${leg.walk ? 'zu Fuß' : leg.by || 'mit Taxi oder Bahn'} · ${plainNum(Math.max(0.1, Math.round(leg.km * 10) / 10))} km</span></p>`;
     /* stops: [{ s, key, time, leg, href }] */
     const stopList = (t, stops) => html`<ol class="stops">${stops.map(({ s, key, time, leg, href }, i) => {
       const on = !skippedStops.has(key);
@@ -1940,6 +1949,29 @@ if (typeof window === 'undefined') {
         { name: 'Schwimmender Markt Taling Chan', price: 0, minutes: 120, pic: ['2/2f/Taling_Chan_floating_market.jpg', 'Paolobon140', 'CC0'], maps: 'Taling Chan Floating Market', also: ['taling chan'], days: [6, 0], when: 'm', about: 'Kleiner schwimmender Markt am Stadtrand. Samstag und Sonntag, 8 bis 16:30 Uhr.', lat: 13.7766, lon: 100.4563 },
         { name: 'Nationalmuseum Bangkok', price: [200, 240], minutes: 120, pic: ['e/ec/Siwamok_Phiman_Hall_at_Noon.jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], maps: 'Bangkok National Museum', also: ['nationalmuseum', 'national museum'], days: [3, 4, 5, 6, 0], about: 'Kunst und Geschichte Thailands in einem früheren Palast. Montag und Dienstag geschlossen.', lat: 13.7576, lon: 100.4923 },
         { name: 'Wat Suthat & Riesenschaukel', price: 100, minutes: 45, pic: ['d/d0/(2019)_วัดสุทัศนเทพวรารามราชวรมหาวิหาร_4.jpg', 'PEAK99', 'CC BY-SA 4.0'], maps: 'Wat Suthat', also: ['wat suthat', 'riesenschaukel', 'giant swing'], about: 'Ruhiger Tempel mit großen Wandmalereien, davor die rote Riesenschaukel.', lat: 13.7513, lon: 100.5010 }
+      ],
+      /* Nur für die Touren, nicht in der Must-see-Liste. at = Suchtext für Google Maps, wenn der Ort außerhalb liegt. */
+      extra: [
+        { name: 'Loha Prasat (Metallpalast)', price: 20, minutes: 45, pic: ['d/d4/03-วัดราชนัดดาราม.jpg', 'BerryJ', 'CC BY-SA 4.0'], maps: 'Loha Prasat Wat Ratchanatdaram', also: ['loha prasat', 'ratchanatda'], about: 'Tempelturm mit 37 schwarzen Metallspitzen, von oben schaut man auf den Goldenen Berg. Täglich 8 bis 17 Uhr. Schultern und Knie bedecken.', lat: 13.7548, lon: 100.5046 },
+        { name: 'Blumenmarkt Pak Khlong Talat', price: 0, minutes: 45, pic: ['c/cd/Marigold_garlands,_Pak_Khlong_Talat_flower_market_Bangkok.jpg', 'Gzzz', 'CC BY-SA 4.0'], maps: 'Pak Khlong Talat Flower Market', also: ['pak khlong', 'blumenmarkt', 'flower market'], about: 'Berge von Orchideen und Blumenketten, rund um die Uhr geöffnet. Am meisten los ist spät abends und frühmorgens.', lat: 13.7422, lon: 100.4966 },
+        { name: 'Benjakitti-Waldpark', price: 0, minutes: 60, pic: ['9/94/Benjakitti_Forest_Park_(I).jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], maps: 'Benjakitti Forest Park', also: ['benjakitti'], about: 'Stege über Teiche und Bäume mit der Skyline dahinter. Vom Lumphini-Park führt die Green Bridge direkt hinüber.', lat: 13.7300, lon: 100.5537 },
+        { name: 'Mahanakhon SkyWalk', price: 1200, priceNote: 'ab 15:30 Uhr, vorher 1.000 Baht', minutes: 90, maps: 'Mahanakhon SkyWalk', also: ['mahanakhon'], about: 'Aussichtsplattform mit Glasboden auf einem der höchsten Häuser der Stadt. Täglich ab 10 Uhr, vor Sonnenuntergang oben sein.', lat: 13.7236, lon: 100.5283 },
+        { name: 'Erawan-Museum', price: 500, minutes: 90, pic: ['c/ce/Erawan_museum-001.jpg', 'Ddalbiez', 'CC BY-SA 3.0'], at: 'Erawan Museum, Samut Prakan, Thailand', also: ['erawan museum', 'erawan-museum'], about: 'Kunstsammlung in einem riesigen dreiköpfigen Elefanten. Täglich 9 bis 18 Uhr. Schultern und Knie bedecken.', lat: 13.6283, lon: 100.5889 },
+        { name: 'Ancient City (Muang Boran)', price: 800, priceNote: 'Golfwagen extra', minutes: 240, pic: ['8/83/เมืองโบราณ_สมุทรปราการ_Ancient_City,Samutprakan_(94).jpg', 'กสิณธร ราชโอรส', 'CC BY-SA 4.0'], at: 'Ancient City Muang Boran, Samut Prakan, Thailand', also: ['ancient city', 'muang boran', 'ancient siam'], about: 'Großes Freilichtmuseum mit nachgebauten Tempeln und Palästen aus ganz Thailand. Täglich 9 bis 19 Uhr, letzter Einlass 18 Uhr.', lat: 13.5393, lon: 100.6229 },
+        { name: 'Zugmarkt Maeklong & schwimmender Markt Damnoen Saduak', price: [950, 2700], priceNote: 'von der Gruppentour bis zur privaten Tour', minutes: 420, pic: ['8/81/Train_passing_through_Maeklong_Railway_Market_(public_domain).jpg', 'Jason Goh', 'CC0'], at: 'Maeklong Railway Market, Samut Songkhram, Thailand', also: ['maeklong', 'damnoen saduak', 'zugmarkt'], far: true, about: 'Der Zug fährt mitten durch den Markt, danach geht es mit dem Boot durch die Kanäle. Am einfachsten als geführte Tour mit Abholung gegen 7 Uhr. Frag kurz vorher nach, ob der Zug fährt, und ob die Bootsfahrt im Preis enthalten ist.', lat: 13.4076, lon: 99.9996 },
+        { name: 'Thailändischer Kochkurs', price: [1500, 2500], minutes: 210, at: 'Thai cooking class, Bangkok, Thailand', also: ['kochkurs', 'cooking class'], far: true, about: 'Etwa vier Gerichte selbst kochen und essen, oft mit Einkauf auf dem Markt. Es gibt Kurse am Vormittag, Nachmittag und Abend, vorher buchen.', lat: 13.7280, lon: 100.5270 }
+      ],
+      tours: [
+        { id: 'koenig', title: 'Königspalast & Tempel am Fluss', start: '08:30', stops: ['Großer Palast & Wat Phra Kaeo', 'Wat Pho', 'Wat Arun'] },
+        { id: 'altstadt', title: 'Altstadt-Tempel mit weniger Trubel', start: '09:00', stops: ['Wat Suthat & Riesenschaukel', 'Loha Prasat (Metallpalast)', 'Wat Saket (Goldener Berg)', 'Wat Benchamabophit (Marmortempel)'] },
+        { id: 'essen', title: 'Blumen, Gold & Streetfood in Chinatown', start: '15:15', stops: ['Wat Traimit (Goldener Buddha)', 'Blumenmarkt Pak Khlong Talat', ['Chinatown (Yaowarat)', '18:00']] },
+        { id: 'skyline', title: 'Parks & Skyline zum Sonnenuntergang', start: '13:00', stops: ['Jim-Thompson-Haus', 'Erawan-Schrein', 'Lumphini-Park', 'Benjakitti-Waldpark', ['Mahanakhon SkyWalk', '17:30']] },
+        { id: 'maerkte', title: 'Wochenendmärkte', start: '09:00', stops: ['Schwimmender Markt Taling Chan', 'Chatuchak-Wochenendmarkt'] },
+        { id: 'zugmarkt', title: 'Zugmarkt & schwimmender Markt', start: '07:00', search: 'Maeklong Damnoen Saduak Bangkok', stops: ['Zugmarkt Maeklong & schwimmender Markt Damnoen Saduak'] },
+        { id: 'ayutthaya', title: 'Tagesausflug in die alte Königsstadt', start: '08:00', search: 'Ayutthaya Tagestour Bangkok', stops: ['Ayutthaya (Tagesausflug)'] },
+        { id: 'antik', title: 'Elefanten-Museum & Ancient City', start: '09:00', speed: 25, stops: ['Erawan-Museum', 'Ancient City (Muang Boran)'] },
+        { id: 'kochen', title: 'Thailändisch kochen lernen', start: '09:00', search: 'Kochkurs Bangkok', stops: ['Thailändischer Kochkurs'] },
+        { id: 'abend', title: 'Abend am Fluss & Khao San Road', start: '17:30', stops: ['Asiatique The Riverfront', ['Khao San Road', '20:30']] }
       ]
     }, {
       place: 'Phuket, Thailand', match: /phuket|\bHKT\b/i, near: 7,
@@ -1956,9 +1988,27 @@ if (typeof window === 'undefined') {
         { name: 'Naka-Wochenendmarkt', price: 0, minutes: 90, maps: 'Naka Weekend Market', also: ['naka weekend', 'naka market', 'naka-wochenend'], days: [6, 0], when: 'e', about: 'Großer Markt mit Essen und Kleidung. Samstag und Sonntag ab 16 Uhr.', lat: 7.8790, lon: 98.3660 },
         { name: 'Bangla Road in Patong', price: 0, minutes: 90, pic: ['2/2c/Bangla_Road_Patong_Thajsko_2018_5.jpg', 'Karelj', 'gemeinfrei'], maps: 'Bangla Road Patong', also: ['bangla'], when: 'e', about: 'Die laute Partymeile der Insel, abends für Autos gesperrt.', lat: 7.8937, lon: 98.2965 },
         { name: 'Similan-Inseln (Tagestour)', price: [2200, 5000], priceNote: 'geführte Tour mit 500 Baht Parkgebühr', minutes: 540, pic: ['f/fb/Similan_Islands_Beach.jpg', 'Electrostatico', 'CC BY-SA 2.0'], maps: 'Similan Islands', also: ['similan'], when: 'd', far: true, months: [11, 12, 1, 2, 3, 4], about: 'Schnorcheln in sehr klarem Wasser. Nur von Mitte Oktober bis Mitte Mai geöffnet, früh buchen.', lat: 8.6550, lon: 97.6410 }
+      ],
+      extra: [
+        { name: 'Nai Harn Beach', price: 0, minutes: 150, pic: ['3/32/Phuket_-_Nai_Harn_Beach_008.jpg', 'ADwarf', 'gemeinfrei'], maps: 'Nai Harn Beach', also: ['nai harn'], about: 'Ruhigere Badebucht im Süden, nah am Promthep Cape. Von Mai bis Oktober gefährliche Strömungen, bei roten Flaggen nicht ins Wasser.', lat: 7.7772, lon: 98.3045 },
+        { name: 'Patong Beach', price: 0, minutes: 150, pic: ['8/82/Sunset_at_Patong_beach_Phuket_Thailand.jpg', 'Rene Ehrhardt', 'CC BY 2.0'], maps: 'Patong Beach', also: ['patong beach', 'strand von patong'], about: 'Der lebhafteste Strand der Insel, zum Sonnenuntergang besonders schön.', lat: 7.8965, lon: 98.2955 },
+        { name: 'Bang-Pae-Wasserfall', price: [200, 400], priceNote: 'Quellen nennen verschiedene Preise, nur Bargeld', minutes: 90, pic: ['f/fe/Near_Bang_Pae_waterfall_2010_-_panoramio.jpg', 'Roma Neus', 'CC BY 3.0'], maps: 'Bang Pae Waterfall', also: ['bang pae', 'bang-pae'], about: 'Kurzer Weg durch den Regenwald. Von Februar bis April fließt nur wenig Wasser. Das Gibbon-Projekt nebenan geht nur mit Anmeldung.', lat: 8.0412, lon: 98.3942 },
+        { name: 'Nai Yang Beach (Sirinat-Nationalpark)', price: 200, priceNote: 'Parkgebühr', minutes: 180, pic: ['a/af/Nai_Yang_Beach,_Phuket_(4448621322).jpg', 'Andy Mitchell', 'CC BY-SA 2.0'], maps: 'Nai Yang Beach', also: ['nai yang', 'sirinat'], about: 'Strand mit schattigen Bäumen und flachem Wasser im Norden, nahe am Flughafen.', lat: 8.0881, lon: 98.2963 },
+        { name: 'Thailändischer Kochkurs', price: [1200, 2500], minutes: 240, at: 'Thai cooking class, Phuket, Thailand', also: ['kochkurs', 'cooking class'], far: true, about: 'Mehrere Gerichte selbst kochen und essen, viele Kurse sind in Chalong, Rawai und Kathu. Vorher buchen.', lat: 7.8300, lon: 98.3400 }
+      ],
+      tours: [
+        { id: 'klassiker', title: 'Tempel, Big Buddha & Altstadt', start: '09:00', speed: 30, by: 'mit dem Taxi', stops: ['Wat Chalong', 'Big Buddha', ['Altstadt von Phuket Town', '13:00']] },
+        { id: 'sueden', title: 'Strände im Süden & Sonnenuntergang', start: '10:30', speed: 30, by: 'mit dem Taxi', stops: ['Kata Beach', 'Aussichtspunkt Karon', 'Nai Harn Beach', ['Promthep Cape zum Sonnenuntergang', '17:00']] },
+        { id: 'phangnga', title: 'Bootstour zum James-Bond-Felsen', start: '08:00', search: 'James Bond Insel Tour Phuket', stops: ['Bucht von Phang Nga & James-Bond-Felsen (Tagestour)'] },
+        { id: 'phiphi', title: 'Phi-Phi-Inseln & Maya Bay', start: '08:00', search: 'Phi Phi Maya Bay Tour Phuket', stops: ['Phi-Phi-Inseln & Maya Bay (Tagestour)'] },
+        { id: 'similan', title: 'Schnorcheln an den Similan-Inseln', start: '07:00', search: 'Similan Inseln Tour Phuket', stops: ['Similan-Inseln (Tagestour)'] },
+        { id: 'natur', title: 'Regenwald & ruhiger Strand im Norden', start: '09:00', speed: 30, by: 'mit dem Taxi', stops: ['Bang-Pae-Wasserfall', 'Nai Yang Beach (Sirinat-Nationalpark)'] },
+        { id: 'maerkte', title: 'Märkte am Sonntag', start: '16:00', speed: 30, by: 'mit dem Taxi', stops: ['Naka-Wochenendmarkt', ['Sunday Walking Street (Lard Yai)', '18:00']] },
+        { id: 'kochen', title: 'Thailändisch kochen lernen', start: '09:00', search: 'Kochkurs Phuket', stops: ['Thailändischer Kochkurs'] },
+        { id: 'abend', title: 'Sonnenuntergang & Nachtleben in Patong', start: '16:30', speed: 30, by: 'mit dem Taxi', stops: ['Patong Beach', ['Bangla Road in Patong', '20:00']] }
       ]
     }];
-    MUST_SEES.forEach((x) => { x.sights = x.sights.map((y) => ({ ...y, kind: '', url: '', pic: y.pic && wikiPicture(...y.pic) })); });
+    MUST_SEES.forEach((x) => ['sights', 'extra'].forEach((k) => { x[k] = x[k].map((y) => ({ ...y, kind: '', url: '', pic: y.pic && wikiPicture(...y.pic) })); }));
     const SLOTS = ['09:00', '13:00', '15:30', '19:00'];
     const mustChoice = {};
     const mustPins = {};
@@ -2112,21 +2162,151 @@ if (typeof window === 'undefined') {
       removeWithUndo(`${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })} im Tagesplan`, () => { t.activities.push(...picked.map((x) => mustActivity(t, city, x.s, date, x.time))); });
     }
 
-    const mustPlace = (city, s) => `${s.maps || s.name}, ${city}`.slice(0, 300);
+    const mustPlace = (city, s) => (s.at || `${s.maps || s.name}, ${city}`).slice(0, 300);
     const withPrice = (t, s) => [s.about, pricePlain(t, s) && `${pricePlain(t, s)} (Stand Dezember 2026).`].filter(Boolean).join(' ');
     const mustActivity = (t, city, s, date, time) => ({ id: uid(), date, time, title: s.name, place: mustPlace(city, s), note: withPrice(t, s), done: false, url: '', tip: '' });
     const mustWeekdays = (s) => (s.days ? s.days.map((d) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]).join(', ') : '');
 
-    function mustView(t) {
+    /* --- Mehrere Touren je Ort zur Auswahl --------------------------------------------
+       Zusammengestellt aus den festen Listen. stops: Name oder [Name, frühestens um]. */
+    const openTours = new Set();
+    const themesOf = (city) => {
+      const own = MUST_SEES.find((x) => x.match.test(city));
+      if (!own) return [];
+      const all = [...own.sights, ...own.extra];
+      return own.tours.map((x) => ({ ...x, stops: x.stops.map((y) => { const [name, from] = [y].flat(); return { ...all.find((s) => s.name === name), from }; }) }));
+    };
+    const themeKey = (t, city, tour, s) => `${t.id}|${city}|${tour.id}|${s.name}`;
+    /* Gewählte Stationen mit Uhrzeiten. Was schon im Tagesplan steht, fällt weg. */
+    function themeNow(t, city, tour, start = tour.start) {
+      const free = tour.stops.filter((s) => !plannedAs(t, s));
+      let clock = toMinutes(start);
+      let last = null;
+      const stops = free.filter((s) => !skippedStops.has(themeKey(t, city, tour, s))).map((s) => {
+        const leg = last && !last.far && !s.far ? { ...legBetween(last, s, false, tour.speed), by: tour.by } : null;
+        clock = Math.max(roundFive(clock + (leg?.minutes || 0)), s.from ? toMinutes(s.from) : 0);
+        const at = clock;
+        clock += stayMinutes(s);
+        last = s;
+        return { s, at, leg };
+      });
+      return { free, stops, start: stops[0]?.at ?? toMinutes(start), end: clock };
+    }
+    /* Alle Reisetage mit dem Grund, warum die Tour an einem Tag nicht geht. busy = schon geplante Einträge in dieser Zeit. */
+    function themeDays(t, city, now) {
+      const several = mustCities(t).length > 1;
+      /* Zeitfenster passend zu SLOTS, eine halbe Stunde Überlappung ist in Ordnung */
+      const windows = [[0, 780], [780, 930], [930, 1110], [1110, 1440]];
+      const hits = (from, to) => from < now.end - 30 && to > now.start + 30;
+      return tripDays(t).filter((d) => d >= today()).map((date) => {
+        const weekday = toUTC(date).getUTCDay();
+        const taken = travelTaken(t, date, city);
+        const shut = now.stops.find(({ s }) => (s.days && !s.days.includes(weekday)) || (s.months && !s.months.includes(Number(date.slice(5, 7)))));
+        const why = several && !citiesOn(t, date).includes(city) ? `nicht in ${city.split(',')[0]}`
+          : shut ? `${shut.s.name} geschlossen`
+          : windows.some(([a, b], i) => taken[i] && hits(a, b)) ? 'An- oder Abreise' : '';
+        const busy = t.activities.filter((a) => a.date === date && (!a.time || (toMinutes(a.time) >= now.start - 60 && toMinutes(a.time) < now.end))).length;
+        return { date, why, shut: !!shut, busy };
+      });
+    }
+    const dayShort = (d) => `${fmt(d, { weekday: 'short' }).replace('.', '')}\u00a0${fmt(d, { day: 'numeric', month: 'numeric' })}`;
+    const closedText = (now, days) => {
+      if (!days.some((d) => d.shut)) return '';
+      const open = [1, 2, 3, 4, 5, 6, 0].filter((d) => now.stops.every(({ s }) => !s.days || s.days.includes(d)));
+      return open.length < 7 ? `Geht nur am ${mustWeekdays({ days: open })}, das passt nicht zu deinen freien Tagen` : 'In deiner Reisezeit geschlossen';
+    };
+    function cityPicker(t) {
       const cities = mustCities(t);
+      const city = mustCity(t);
+      return cities.length > 1 ? html`<div class="row places" role="group" aria-label="Stadt für Touren und Must-sees">${cities.map((c, i) => html`<button class="btn" id="must-city-${i}" data-action="must-city" data-place="${c}" aria-pressed="${c === city}">${icon('map-pin')} ${c.split(',')[0]}</button>`)}</div>` : '';
+    }
+    function themesView(t) {
+      const city = mustCity(t);
+      const name = city.split(',')[0];
+      const themes = themesOf(city);
+      if (!themes.length) return html`<h2>Touren in ${name}</h2><p class="muted">Für ${name} gibt es noch keine fertig zusammengestellten Touren. Weiter unten schlägt dir die App Rundwege zu verschiedenen Themen vor.</p>`;
+      const cards = themes.map((tour) => {
+        const now = themeNow(t, city, tour);
+        const days = now.stops.length ? themeDays(t, city, now) : [];
+        const good = days.filter((d) => !d.why);
+        /* Auch dann erledigt, wenn der Rest beim Übernehmen abgewählt war */
+        const done = !now.free.length || (now.free.length < tour.stops.length && !now.stops.length);
+        return { tour, now, days, good, done, rank: done ? 2 : now.stops.length && !good.length ? 1 : 0 };
+      }).sort((a, b) => a.rank - b.rank);
+      const span = (now) => (now.end - now.start >= 330 ? 'Ganzer Tag' : now.start >= 1020 ? 'Abend' : now.start >= 900 ? 'Nachmittag bis Abend' : 'Halber Tag');
+      const fits = ({ now, days, good, done }) => {
+        if (done) return 'Steht schon im Tagesplan';
+        if (!now.stops.length) return 'Keine Station ausgewählt';
+        const quiet = good.filter((d) => !d.busy);
+        if (quiet.length) return `Passt am ${quiet.slice(0, 4).map((d) => dayShort(d.date)).join(', ')}${quiet.length > 4 ? ` und an ${quiet.length - 4} weiteren Tagen` : ''}`;
+        if (good.length) return 'An den passenden Tagen hast du schon etwas geplant';
+        if (!days.length) return 'Diese Reise ist schon vorbei';
+        return days.every((d) => d.why.startsWith('nicht in')) ? `Noch ist nicht klar, wann du in ${name} bist`
+          : closedText(now, days) || 'Passt nicht zu deinen Reisezeiten';
+      };
+      return html`<h2>${themes.length} Touren in ${name} zur Auswahl</h2>
+        <p class="muted">Tippe eine Tour an, um den Ablauf zu sehen. Du entscheidest, welche an welchem Tag in den Tagesplan kommt.</p>
+        <div class="themes">${cards.map((card) => {
+          const { tour, now, good, done } = card;
+          const key = `${t.id}|${city}|${tour.id}`;
+          const byName = new Map(now.stops.map((x) => [x.s.name, x]));
+          const gone = tour.stops.filter((s) => !now.free.includes(s));
+          const links = now.stops.length ? stopRoutes(now.stops.map((x) => mustPlace(city, x.s))) : [];
+          const pic = tour.stops.find((s) => s.pic)?.pic;
+          return html`<details class="panel theme" data-tour="${key}"${openTours.has(key) ? new Safe(' open') : ''}>
+            <summary id="theme-${tour.id}"><span class="stop-pic">${icon(tour.id === 'kochen' ? 'utensils' : 'landmark')}${pic ? html`<img src="${pic.src}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
+              <span class="theme-text"><b>${tour.title}</b>
+                ${now.stops.length ? html`<span class="muted small num">${span(now)} · etwa ${lasting(now.end - now.start)}</span><span class="small theme-price">${priceSum(t, now.stops.map((x) => x.s))}</span>` : ''}
+                <span class="small theme-fit${good.some((d) => !d.busy) && !done ? ' ok' : ''}">${fits(card)}</span></span>${icon('chevron-down')}</summary>
+            <div class="tour">
+              ${now.free.length ? stopList(t, now.free.map((s) => { const x = byName.get(s.name); return { s, key: themeKey(t, city, tour, s), time: x ? clockAt(x.at) : '', leg: x?.leg, href: mapsUrl(mustPlace(city, s)) }; })) : ''}
+              ${gone.length ? html`<p class="muted small">Schon im Tagesplan: ${gone.map((s) => s.name).join(', ')}</p>` : ''}
+              <div class="row">${!now.free.length ? '' : html`<button class="btn primary" id="theme-plan-${tour.id}" data-action="theme-plan" data-id="${tour.id}"${now.stops.length && phase(t) !== 'past' ? '' : new Safe(' disabled')}>${icon('calendar-plus')} Tag wählen</button>`}
+                ${tour.search ? html`<a class="btn" href="https://www.viator.com/de-DE/searchResults/all?text=${encodeURIComponent(tour.search)}" target="_blank" rel="noopener noreferrer">${icon('star')} Anbieter ansehen</a>` : ''}
+                ${tour.stops.length > 1 ? links.map((url, k) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} Route${links.length > 1 ? `, Teil ${k + 1}` : ''}</a>`) : ''}</div>
+            </div></details>`;
+        })}</div>
+        <p class="muted small">Auswahl von Claude. ${PRICE_NOTE} Zeiten und Wege sind geschätzt, Öffnungszeiten bitte kurz vorher prüfen.</p>
+        ${pictureCredits([...new Set(themes.flatMap((x) => x.stops.filter((s) => s.pic).map((s) => s.name)))].map((n) => themes.flatMap((x) => x.stops).find((s) => s.name === n)))}`;
+    }
+    function themeForm(t, id) {
+      const city = mustCity(t);
+      const tour = themesOf(city).find((x) => x.id === id);
+      const now = tour && themeNow(t, city, tour);
+      if (!now?.stops.length) return;
+      const days = themeDays(t, city, now);
+      const best = days.find((d) => !d.why && !d.busy) || days.find((d) => !d.why) || days.find((d) => !d.shut) || days[0];
+      if (!best) return;
+      openDialog({
+        title: tour.title,
+        submit: 'In den Tagesplan',
+        body: html`<p>${now.stops.map((x) => x.s.name).join(', ')}</p>
+          <div class="fields">
+            ${select('Tag', 'date', days.map((d) => option(d.date, `${fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}${d.why ? ` (${d.why})` : d.busy ? ' (schon etwas geplant)' : ''}`, best.date)))}
+            ${field('Beginn an der ersten Station', 'time', clockAt(now.start), { type: 'time', hint: 'Die Uhrzeiten der weiteren Stationen werden daraus geschätzt.' })}
+          </div>`,
+        onSubmit(f) {
+          const day = days.find((d) => d.date === f.date);
+          if (!day) return ['Bitte wähle einen Tag.', 'date'];
+          if (day.shut) return [`An diesem Tag geht es nicht: ${day.why.startsWith('nicht in') ? 'Eine Station ist geschlossen' : day.why}.`, 'date'];
+          if (!isTime(f.time)) return ['Bitte gib eine Startzeit ein.', 'time'];
+          const { stops } = themeNow(t, city, tour, f.time);
+          closeDialog();
+          removeWithUndo(`„${tour.title}“ am ${fmt(f.date, { weekday: 'long', day: 'numeric', month: 'long' })} eingetragen`, () => {
+            t.activities.push(...stops.map((x) => mustActivity(t, city, x.s, f.date, clockAt(x.at))));
+          });
+        }
+      });
+    }
+
+    function mustView(t) {
       const city = mustCity(t);
       const name = city.split(',')[0];
       const plan = mustPlan(t, city);
       const busy = tourBusy === placeKey(city);
       const error = tourError[placeKey(city)] ? html`<p class="form-error" role="alert">Für ${name}: ${tourError[placeKey(city)].replace('Diese Adresse wurde nicht gefunden. Prüfe sie im Tab „Anreise & Notfall“.', 'Dieser Ort wurde nicht gefunden.')}</p>` : '';
-      const picker = cities.length > 1 ? html`<div class="row places" role="group" aria-label="Stadt für Must-sees">${cities.map((c, i) => html`<button class="btn" id="must-city-${i}" data-action="must-city" data-place="${c}" aria-pressed="${c === city}">${icon('map-pin')} ${c.split(',')[0]}</button>`)}</div>` : '';
       if (!plan) {
-        return html`${picker}${error}<p class="muted">Sucht die bekanntesten Sehenswürdigkeiten in ${name} und verteilt sie auf deine freien Tage.</p>
+        return html`${error}<p class="muted">Sucht die bekanntesten Sehenswürdigkeiten in ${name} und verteilt sie auf deine freien Tage.</p>
           <button class="btn primary" id="must-load" data-action="must-load"${busy ? new Safe(' disabled') : ''}>${icon('sparkles')} ${busy ? 'Wird gesucht …' : `Must-sees für ${name} vorschlagen`}</button>
           <p class="muted small">Dafür wird der Ort einmal bei Open-Meteo und bei Wikipedia nachgeschlagen.</p>`;
       }
@@ -2134,7 +2314,7 @@ if (typeof window === 'undefined') {
       const chosen = plan.days.reduce((n, d) => n + mustPicked(t, d).length, 0);
       const link = (s) => html`<a href="${mapsUrl(mustPlace(city, s))}" target="_blank" rel="noopener noreferrer">${s.name}</a>`;
       const add = (s) => html`<button class="icon-btn" data-action="must-add" data-name="${s.name}" aria-label="${s.name} in den Tagesplan">${icon('calendar-plus')}</button>`;
-      return html`${picker}${error}
+      return html`${error}
         ${count ? html`<p class="muted">${plural(count, 'Vorschlag', 'Vorschläge')} für deine Reise vom ${fmtRange(t.start, t.end)}, auf freie Tageszeiten verteilt. Flüge und Züge aus der Übersicht sind berücksichtigt. Was du schon geplant hast, bleibt unverändert.</p>
           <button class="btn primary" id="must-all" data-action="must-all"${chosen ? '' : new Safe(' disabled')}>${icon('calendar-plus')} ${chosen === count ? 'Alle' : `${chosen} von ${count}`} in den Tagesplan</button>
           ${plan.own ? html`<p class="muted small">Eintritte und Touren aller gewählten Stationen zusammen: <b>${priceSum(t, plan.days.flatMap((d) => mustPicked(t, d).map((x) => x.s))) || 'nichts ausgewählt'}</b>. ${PRICE_NOTE}</p>` : ''}
@@ -3432,6 +3612,7 @@ ${JSON.stringify([example], null, 2)}`;
       'must-load': (_, t) => { loadTours(t, { place: mustCity(t) }); },
       'must-city': (el, t) => { mustChoice[t.id] = el.dataset.place; paintTours(); $(`#${el.id}`)?.focus(); },
       'must-all': (_, t) => mustAll(t),
+      'theme-plan': (el, t) => themeForm(t, el.dataset.id),
       'must-add': (el, t) => mustAdd(t, el.dataset.name),
       'must-day': (el, t) => mustDay(t, el.dataset.date),
       'tours-load': (_, t) => { loadTours(t, currentSpot(t)); },
@@ -3531,6 +3712,11 @@ ${JSON.stringify([example], null, 2)}`;
       $('#calls').innerHTML = callButtons(t);
     });
 
+    /* Aufgeklappte Touren bleiben beim Neuzeichnen offen */
+    document.addEventListener('toggle', (event) => {
+      const key = event.target.dataset?.tour;
+      if (key) openTours[event.target.open ? 'add' : 'delete'](key);
+    }, true);
     document.addEventListener('change', (event) => {
       const el = event.target;
       const t = route().trip;

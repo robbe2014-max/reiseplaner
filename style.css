@@ -417,6 +417,18 @@ textarea.low { min-height: 68px; }
 .quick a:hover { border-color: var(--control); background: var(--surface-2); }
 .quick .icon { color: var(--accent); }
 .quick span { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
+#tours, .rated { margin-top: 12px; }
+#tours > .btn + p, .tour-foot + p { margin-top: 10px; }
+.tours { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.tours > .panel { display: flex; flex-direction: column; margin: 0; }
+.tour ol { margin: 12px 0 16px; padding-left: 22px; }
+.tour li + li { margin-top: 8px; }
+.tour li::marker { color: var(--muted); font-weight: 600; }
+.tour li a { font-weight: 600; overflow-wrap: anywhere; }
+.tour .row { margin-top: auto; }
+.tour .btn { padding: 6px 14px; font-size: .875rem; }
+.tour-foot { margin-top: 14px; }
+.btn:disabled { opacity: .6; cursor: default; }
 .tip-cat { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; }
 .section-head + .tip-cat { margin-top: 0; }
 .tip-cat .icon { color: var(--accent); }

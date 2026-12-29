@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v8';
+  const CACHE = 'reiseplaner-v9';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -64,6 +64,7 @@ if (typeof window === 'undefined') {
     const THEME_KEY = 'reiseplaner.theme';
     const DATA_VERSION = 5;
     const WEATHER_KEY = 'reiseplaner.wetter';
+    const TOUR_KEY = 'reiseplaner.touren';
     const SAFETY_PREFIX = 'reiseplaner.data.vor-v';
     const BACKUP_KEY = 'reiseplaner.sicherung';
     const MAX_DAYS = 366;
@@ -719,12 +720,12 @@ if (typeof window === 'undefined') {
       try { localStorage.setItem(WEATHER_KEY, JSON.stringify(weather)); } catch { /* gilt dann nur bis zum Schließen */ }
     }
 
-    async function getJson(url) {
+    async function getJson(url, referrerPolicy = 'no-referrer') {
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), 12000);
       try {
-        const res = await fetch(url, { signal: stop.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const res = await fetch(url, { signal: stop.signal, credentials: 'omit', referrerPolicy });
+        if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), { status: res.status });
         return await res.json();
       } finally { clearTimeout(timer); }
     }
@@ -1393,6 +1394,7 @@ if (typeof window === 'undefined') {
     function viewDiscover(t) {
       const spots = searchSpots(t);
       const spot = currentSpot(t);
+      const tourCity = (spot.place || currentPlace(t) || searchPlaces(t.destination)[0]).split(',')[0];
       const visited = t.tips.filter((x) => x.visited).length;
       return html`
         <div class="page-head">
@@ -1405,6 +1407,20 @@ if (typeof window === 'undefined') {
           ${spots.length > 1 ? html`<div class="row places" role="group" aria-label="Ort für die Suche">${spots.map((x, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${x.key}" aria-pressed="${x === spot || x.key === spot.key}">${icon(x.address ? 'bed-double' : 'map-pin')} ${x.label}</button>`)}</div>` : ''}
           ${spots.some((x) => x.address) ? '' : html`<p class="muted small">Trage eine Unterkunft mit Adresse ein, dann kannst du auch direkt in ihrer Umgebung suchen.</p>`}
           <div class="quick">${QUICK_SEARCHES.map(([label, name, query]) => html`<a href="${mapsUrl(`${query} ${spot.inPlace}`)}" target="_blank" rel="noopener noreferrer">${icon(name)}<span>${label}</span></a>`)}</div>
+        </section>
+        <section class="section">
+          <h2>Gut bewertete Tagestouren</h2>
+          <p class="muted wrap-any">Geführte Touren ab ${tourCity} mit echten Bewertungen von Reisenden. Achte auch darauf, wie viele Bewertungen eine Tour hat.</p>
+          <div class="row rated">
+            ${[['Viator: beste zuerst', `https://www.viator.com/de-DE/searchResults/all?text=${encodeURIComponent('Tagestour ' + tourCity)}&sortType=average_review_rating_descending`, 'star'],
+              ['Tripadvisor', `https://www.tripadvisor.de/Search?q=${encodeURIComponent('Tagestour ' + tourCity)}`, 'compass'],
+              ['Google Maps', mapsUrl(`Tagestouren ${spot.inPlace}`), 'map-pin']].map(([label, url, name]) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon(name)} ${label}</a>`)}
+          </div>
+        </section>
+        <section class="section">
+          <h2>Eigene Touren ab ${spot.address ? spot.label : spot.place.split(',')[0]}</h2>
+          <p class="muted">Rundwege zu bekannten Sehenswürdigkeiten, ausgewählt danach, wie oft Wikipedia sie erwähnt. Das sind keine Bewertungen.</p>
+          <div id="tours">${toursView(t)}</div>
         </section>
         <section class="section">
           <div class="section-head"><h2>Merkliste</h2><button class="btn primary" id="tip-new" data-action="tip-new">${icon('plus')} Eintrag</button></div>
@@ -1424,6 +1440,233 @@ if (typeof window === 'undefined') {
             <button class="btn" id="tips-import">${icon('download')} In Merkliste eintragen</button>
           </form>
         </section>`;
+    }
+
+    /* --- Touren ab der Unterkunft --------------------------------------------------
+       Lage der Unterkunft: Nominatim (OpenStreetMap), nur auf Knopfdruck und höchstens eine Anfrage je
+       Sekunde, das Ergebnis wird aufgehoben (https://operations.osmfoundation.org/policies/nominatim/).
+       Sehenswürdigkeiten: Wikipedia-Artikel in der Nähe, die am häufigsten verlinkten zuerst. */
+    const tourStore = (() => { try { return { ...obj(JSON.parse(localStorage.getItem(TOUR_KEY))) }; } catch { return {}; } })();
+    let tourBusy = '';
+    const tourError = {};
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const spotKey = (spot) => placeKey(spot.address || spot.place);
+
+    const SIGHT_KINDS = [
+      { id: 'museum', minutes: 90, match: /muse|galerie|gallery|aquarium|\bzoo\b|tierpark/i },
+      { id: 'nature', minutes: 60, match: /\bpark\b|park in |gärten|garten|gardens?\b|strand|beach|bucht|\bbay\b|wasserfall|waterfall|aussichts(?!turm)|viewpoint|nationalpark|national park|hügel|\bhill\b/i },
+      { id: 'castle', minutes: 75, match: /schloss|festung|\bburg\b|zitadelle|palast|palace|castle|fortress|\bfort\b/i },
+      { id: 'sacred', minutes: 40, match: /tempel|temple|schrein|shrine|kirche|church|kathedrale|cathedral|basilika|basilica|\bdom\b|moschee|mosque|synagoge|synagogue|kloster|abtei|monastery|abbey|pagode|pagoda/i },
+      { id: 'sight', minutes: 40, match: /turm\b|tower\b|denkmal|monument|memorial|statue|\bplatz\b|square|\bmarkt\b|markthalle|market|altstadt|old town|sehenswürdigkeit|wahrzeichen|landmark|tourist|historisches (gebäude|bauwerk|viertel)|welterbe|world heritage/i }
+    ];
+    const NO_SIGHT = /bahnhof|station\b|haltestelle|ministeri|universit|hochschule|schule\b|school|unternehmen|company|verband|federation|organisation|organization|behörde|agency|kraftwerk|power plant|gericht|court\b|flughafen|flugplatz|airport|botschaft|embassy|verlag|krankenhaus|hospital|stadion|stadium|gefängnis|prison|zeitung|newspaper|nicht erhalten|abgerissen|zerstört|demolished|defunct|geplant|proposed|einkaufszentrum|shopping|wolkenkratzer|skyscraper|hochhaus|\bhotel|anschlag|attack|ereignis|friedhof|cemetery|parlament|parliament|institut|straßenbahn|tram\b/i;
+
+    /* Luftlinie in km */
+    const distance = (a, b) => {
+      const rad = Math.PI / 180;
+      const h = Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2;
+      return 12742 * Math.asin(Math.sqrt(h));
+    };
+
+    async function locate(t, spot) {
+      const cityName = spot.place || currentPlace(t) || searchPlaces(t.destination)[0];
+      let city = weather.places[placeKey(cityName)];
+      if (!city || !('lat' in city)) city = await findPlace(cityName, t.timezone);
+      if (spot.address) {
+        const short = cityName.split(',')[0];
+        const queries = [spot.address, `${spot.address}, ${cityName}`, `${spot.label}, ${short}`].filter((q, i) => i !== 1 || !spot.address.toLowerCase().includes(short.toLowerCase()));
+        for (const [i, q] of queries.entries()) {
+          if (i) await pause(1100);
+          const hit = list(await getJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&limit=1&accept-language=de`, 'strict-origin-when-cross-origin'))[0];
+          const at = hit && { lat: Number(hit.lat), lon: Number(hit.lon) };
+          /* Ein gleichnamiger Ort am anderen Ende der Welt ist sicher falsch */
+          if (at && isFinite(at.lat) && isFinite(at.lon) && (city.none || distance(at, city) < 150)) return at;
+        }
+      }
+      if (city.none) throw new Error('ort');
+      return { lat: city.lat, lon: city.lon, approx: !!spot.address };
+    }
+
+    async function sightsNear(at) {
+      const found = [];
+      const read = async (lang, km) => {
+        const near = encodeURIComponent(`nearcoord:${km}km,${at.lat.toFixed(4)},${at.lon.toFixed(4)}`);
+        const data = await getJson(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&generator=search&gsrsearch=${near}&gsrsort=incoming_links_desc&gsrnamespace=0&gsrlimit=250&prop=coordinates%7Cdescription&colimit=500`);
+        for (const x of list(obj(data.query).pages).sort((a, b) => a.index - b.index)) {
+          const [pos] = list(x.coordinates);
+          const title = text(x.title);
+          const about = text(x.description);
+          const words = `${title} ${about}`;
+          const kind = NO_SIGHT.test(words) ? null : SIGHT_KINDS.find((k) => k.match.test(about)) || SIGHT_KINDS.find((k) => k.match.test(title));
+          if (!pos || !kind || !isFinite(pos.lat) || !isFinite(pos.lon)) continue;
+          if (found.some((y) => y.name === title || distance(y, pos) < 0.06)) continue;
+          found.push({ name: title.replace(/ \([^)]*\)$/, ''), about: lang === 'de' ? about : '', kind: kind.id, lat: pos.lat, lon: pos.lon, url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}` });
+        }
+      };
+      /* Einzeln nacheinander und nur so viele Anfragen wie nötig */
+      await read('de', 8);
+      if (found.length < 12) await read('en', 8);
+      if (found.length < 8) await read('en', 25);
+      return found.slice(0, 60);
+    }
+
+    async function loadTours(t, spot) {
+      if (tourBusy) return;
+      const key = spotKey(spot);
+      tourBusy = key;
+      delete tourError[key];
+      paintTours();
+      try {
+        const at = await locate(t, spot);
+        const sights = await sightsNear(at);
+        tourStore[key] = { ...at, at: Date.now(), sights };
+        const newest = Object.entries(tourStore).sort((a, b) => b[1].at - a[1].at);
+        newest.slice(12).forEach(([k]) => delete tourStore[k]);
+        try { localStorage.setItem(TOUR_KEY, JSON.stringify(tourStore)); } catch { /* gilt dann nur bis zum Schließen */ }
+      } catch (err) {
+        tourError[key] = !navigator.onLine ? 'Dafür brauchst du Internet.'
+          : err.message === 'ort' ? 'Diese Adresse wurde nicht gefunden. Prüfe sie im Tab „Anreise & Notfall“.'
+          : err.status === 429 ? 'Gerade kamen zu viele Anfragen zusammen. Versuche es in ein paar Minuten noch einmal.'
+          : 'Die Suche hat nicht geklappt. Versuche es später noch einmal.';
+      }
+      tourBusy = '';
+      paintTours();
+    }
+
+    /* Kürzeste Runde ab der Unterkunft. Bei höchstens 6 Stationen lassen sich alle Reihenfolgen prüfen. */
+    function bestLoop(home, stops) {
+      let best = { km: Infinity, stops };
+      const walk = (at, left, path, km) => {
+        if (km >= best.km) return;
+        if (!left.length) { const all = km + distance(at, home); if (all < best.km) best = { km: all, stops: path }; return; }
+        left.forEach((s, i) => walk(s, left.filter((_, k) => k !== i), [...path, s], km + distance(at, s)));
+      };
+      walk(home, stops, [], 0);
+      return best;
+    }
+
+    const TOUR_PLANS = [
+      { id: 'kurz', title: 'Kurzer Spaziergang', radius: 1.8, maxKm: 3.5, stops: 3, maxMinutes: 200, foot: true },
+      { id: 'halb', title: 'Halbtagestour zu Fuß', radius: 3, maxKm: 6, stops: 5, maxMinutes: 330, foot: true },
+      { id: 'tag', title: 'Tagestour zu den Highlights', radius: 12, maxKm: 30, stops: 6, maxMinutes: 600 },
+      { id: 'kultur', title: 'Museen, Schlösser & Burgen', radius: 12, maxKm: 25, stops: 4, maxMinutes: 480, kinds: ['museum', 'castle'] },
+      { id: 'natur', title: 'Parks, Strand & Natur', radius: 25, maxKm: 50, stops: 4, maxMinutes: 480, kinds: ['nature'] }
+    ];
+    /* Ankunftszeit je Station in Minuten ab Start und Gesamtdauer. Wege sind länger als die Luftlinie.
+       Zu Fuß 4,5 km/h, sonst 15 km/h plus Warten. */
+    function schedule(home, plan, stops) {
+      const travel = (a, b) => { const km = distance(a, b) * 1.3; return Math.round(plan.foot ? (km / 4.5) * 60 : (km / 15) * 60 + 10); };
+      let clock = 0;
+      let last = home;
+      const timed = stops.map((s) => {
+        clock += travel(last, s);
+        const stop = { ...s, after: clock };
+        clock += SIGHT_KINDS.find((k) => k.id === s.kind).minutes;
+        last = s;
+        return stop;
+      });
+      return { stops: timed, minutes: clock + travel(last, home) };
+    }
+    function buildTours(home) {
+      const used = new Set();
+      return TOUR_PLANS.flatMap((plan) => {
+        /* Wichtigstes zuerst, aber noch nicht Vorgeschlagenes bevorzugen */
+        const pool = home.sights.filter((s) => distance(home, s) <= plan.radius && (!plan.kinds || plan.kinds.includes(s.kind)))
+          .map((s, i) => ({ s, rank: i + (used.has(s.name) ? 1000 : 0) })).sort((a, b) => a.rank - b.rank).map((x) => x.s);
+        let loop = { km: 0, stops: [] };
+        for (const s of pool) {
+          if (loop.stops.length >= plan.stops) break;
+          /* Höchstens zwei Museen, sonst wird die Tour zu voll */
+          if (s.kind === 'museum' && loop.stops.filter((x) => x.kind === 'museum').length >= 2) continue;
+          const next = bestLoop(home, [...loop.stops, s]);
+          if (next.km <= plan.maxKm && schedule(home, plan, next.stops).minutes <= plan.maxMinutes) loop = next;
+        }
+        const fresh = loop.stops.filter((s) => !used.has(s.name)).length;
+        if (loop.stops.length < 2 || fresh < 2) return [];
+        loop.stops.forEach((s) => used.add(s.name));
+        return [{ ...plan, km: loop.km * 1.3, ...schedule(home, plan, loop.stops) }];
+      });
+    }
+
+    const stopPlace = (t, spot, s) => {
+      const city = (spot.place || currentPlace(t) || searchPlaces(t.destination)[0]).split(',')[0];
+      return s.name.toLowerCase().includes(city.toLowerCase()) ? s.name : `${s.name}, ${city}`;
+    };
+    /* Google Maps bekommt die genauen Koordinaten der Stationen und fragt nichts nach */
+    function tourRoute(home, tour) {
+      const pos = (p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+      const max = window.matchMedia('(pointer: coarse)').matches ? 3 : 9;
+      const points = tour.stops.map(pos);
+      const link = (from, middle, to) => `https://www.google.com/maps/dir/?api=1&origin=${from}&destination=${to}${middle.length ? '&waypoints=' + encodeURIComponent(middle.join('|')) : ''}${tour.foot ? '&travelmode=walking' : ''}`;
+      const all = [pos(home), ...points, pos(home)];
+      const links = [];
+      for (let i = 0; i < all.length - 1; i += max + 1) {
+        const part = all.slice(i, i + max + 2);
+        links.push(link(part[0], part.slice(1, -1), part.at(-1)));
+      }
+      return links;
+    }
+
+    function toursView(t) {
+      const spot = currentSpot(t);
+      const key = spotKey(spot);
+      const home = tourStore[key];
+      const busy = tourBusy === key;
+      const note = html`<p class="muted small">Dafür wird ${spot.address ? 'die Adresse der Unterkunft' : 'der Ort'} einmal bei ${spot.address ? 'OpenStreetMap' : 'Open-Meteo'} nachgeschlagen und bei Wikipedia nach Sehenswürdigkeiten in der Nähe gesucht.</p>`;
+      const error = tourError[key] ? html`<p class="form-error" role="alert">${tourError[key]}</p>` : '';
+      if (!home) {
+        return html`${error}<button class="btn primary" id="tours-load" data-action="tours-load"${busy ? new Safe(' disabled') : ''}>${icon('route')} ${busy ? 'Touren werden gesucht …' : 'Touren vorschlagen'}</button>${note}`;
+      }
+      const tours = buildTours(home);
+      return html`${error}
+        ${home.approx ? html`<p class="muted small">Die genaue Adresse wurde nicht gefunden, deshalb starten die Touren in der Ortsmitte.</p>` : ''}
+        ${tours.length ? html`<div class="tours">${tours.map((tour, i) => {
+          const links = tourRoute(home, tour);
+          return html`<article class="panel tour">
+            <h3>${tour.title}</h3>
+            <p class="muted small num">${plural(tour.stops.length, 'Station', 'Stationen')} · Rundweg etwa ${plainNum(tour.km < 10 ? Math.round(tour.km * 2) / 2 : Math.round(tour.km))} km ${tour.foot ? 'zu Fuß' : 'mit Bus, Bahn oder Taxi'} · rund ${plainNum(Math.round(tour.minutes / 30) / 2)} Std.</p>
+            <ol>${tour.stops.map((s) => html`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${s.name}</a>${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</li>`)}</ol>
+            <div class="row"><button class="btn" id="tour-${tour.id}" data-action="tour-plan" data-id="${tour.id}">${icon('calendar-plus')} In Tagesplan</button>
+              ${links.map((url, k) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} Route${links.length > 1 ? `, Teil ${k + 1}` : ''}</a>`)}</div>
+          </article>`;
+        })}</div>` : html`<p class="empty">In dieser Umgebung hat Wikipedia zu wenige Sehenswürdigkeiten für eine Tour. Weiter unten kannst du stattdessen Claude nach Tipps fragen.</p>`}
+        <div class="row tour-foot"><button class="btn" id="tours-load" data-action="tours-load"${busy ? new Safe(' disabled') : ''}>${busy ? 'Wird aktualisiert …' : 'Neu suchen'}</button></div>
+        <p class="muted small">Strecke und Dauer sind geschätzt. Öffnungszeiten bitte vorher prüfen. Quellen: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>), © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>`;
+    }
+    function paintTours() {
+      const { trip } = route();
+      const box = $('#tours');
+      if (trip && box) box.innerHTML = toursView(trip);
+    }
+
+    function tourForm(t, id) {
+      const spot = currentSpot(t);
+      const tour = buildTours(tourStore[spotKey(spot)]).find((x) => x.id === id);
+      const stay = spot.stay?.start ? addDays(spot.stay.start.slice(0, 10), 1) : '';
+      const first = phase(t) === 'now' ? today() : stay >= t.start && stay <= t.end ? stay : t.start;
+      openDialog({
+        title: tour.title,
+        submit: 'In Tagesplan übernehmen',
+        body: html`<p>${plural(tour.stops.length, 'Station', 'Stationen')}: ${tour.stops.map((s) => s.name).join(', ')}</p>
+          <div class="fields choice">
+            ${field('Tag', 'date', first, { type: 'date', half: true, min: t.start, max: t.end })}
+            ${field('Start am Hotel', 'time', '10:00', { type: 'time', half: true, hint: 'Die Uhrzeiten der Stationen werden daraus geschätzt.' })}
+          </div>`,
+        onSubmit(f) {
+          if (!isDate(f.date) || f.date < t.start || f.date > t.end) return [`Bitte wähle einen Tag zwischen ${fmtDate(t.start)} und ${fmtDate(t.end)}.`, 'date'];
+          if (!isTime(f.time)) return ['Bitte gib eine Startzeit ein.', 'time'];
+          const [h, m] = f.time.split(':').map(Number);
+          closeDialog();
+          removeWithUndo(`Tour am ${fmt(f.date, { weekday: 'long', day: 'numeric', month: 'long' })} eingetragen`, () => {
+            for (const s of tour.stops) {
+              /* Auf 5 Minuten runden, nach Mitternacht ohne Uhrzeit */
+              const at = Math.round((h * 60 + m + s.after) / 5) * 5;
+              const time = at < 1440 ? `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}` : '';
+              t.activities.push({ id: uid(), date: f.date, time, title: s.name, place: stopPlace(t, spot, s).slice(0, 300), note: s.about, done: false, url: '', tip: '' });
+            }
+          });
+        }
+      });
     }
 
     function tipRow(t, x) {
@@ -2323,6 +2566,8 @@ ${JSON.stringify([example], null, 2)}`;
       'doc-edit': (el, t) => docForm(t, byId(t.docs, el.dataset.id)),
       'check-delete': (el, t) => removeWithUndo('Punkt entfernt', () => { t.checklist = t.checklist.filter((i) => i.id !== el.dataset.id); }),
       place(el, t) { chosenPlace[t.id] = el.dataset.place; render(); },
+      'tours-load': (_, t) => { loadTours(t, currentSpot(t)); },
+      'tour-plan': (el, t) => tourForm(t, el.dataset.id),
       'tip-new': (_, t) => tipForm(t),
       'tip-edit': (el, t) => tipForm(t, byId(t.tips, el.dataset.id)),
       'tip-plan'(el, t) {

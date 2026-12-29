@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v14';
+  const CACHE = 'reiseplaner-v15';
   const PICTURES = 'rp-bilder';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
@@ -1788,14 +1788,15 @@ if (typeof window === 'undefined') {
           return html`<article class="panel tour">
             <h3>${tour.title}</h3>
             <p class="muted small num">${now.stops.length ? html`${plural(now.stops.length, 'Station', 'Stationen')} · ${lasting(now.minutes)} · ${plainNum(now.km < 10 ? Math.round(now.km * 2) / 2 : Math.round(now.km))} km ${tour.foot ? 'zu Fuß' : 'zu Fuß, mit Taxi oder Bahn'}` : 'Keine Station ausgewählt'}</p>
-            ${stopList(tour.stops.map((s) => { const at = byName.get(s.name); return { s, key: tourStopKey(t, tour, s), time: at ? clockAt(roundFive(600 + at.after)) : '', leg: at?.leg, href: s.url }; }))}
+            ${sumLine(t, now.stops)}
+            ${stopList(t, tour.stops.map((s) => { const at = byName.get(s.name); return { s, key: tourStopKey(t, tour, s), time: at ? clockAt(roundFive(600 + at.after)) : '', leg: at?.leg, href: s.url }; }))}
             ${now.stops.length ? html`<div class="stop-back">${legText(now.back)}<p class="num"><b>${clockAt(roundFive(600 + now.minutes)) || 'nachts'}</b> ${spot.address ? 'zurück am Hotel' : 'zurück am Start'}</p></div>` : ''}
             <div class="row"><button class="btn primary" id="tour-${tour.id}" data-action="tour-plan" data-id="${tour.id}"${now.stops.length ? '' : new Safe(' disabled')}>${icon('calendar-plus')} In Tagesplan</button>
               ${links.map((url, k) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} Route${links.length > 1 ? `, Teil ${k + 1}` : ''}</a>`)}</div>
           </article>`;
         })}</div>` : html`<p class="empty">In dieser Umgebung hat Wikipedia zu wenige Sehenswürdigkeiten für eine Tour. Weiter unten kannst du stattdessen Claude nach Tipps fragen.</p>`}
         <div class="row tour-foot"><button class="btn" id="tours-load" data-action="tours-load"${busy ? new Safe(' disabled') : ''}>${busy ? 'Wird aktualisiert …' : 'Neu suchen'}</button></div>
-        <p class="muted small">Strecke und Dauer sind geschätzt. Öffnungszeiten bitte vorher prüfen. Quellen: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>), © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>${pictureCredits([...new Set(tours.flatMap((x) => x.stops.map((s) => s.name)))].map((n) => home.sights.find((s) => s.name === n)))}`;
+        <p class="muted small">Strecke und Dauer sind geschätzt. Öffnungszeiten bitte vorher prüfen. ${tours.some((x) => x.stops.some(priceOf)) ? PRICE_NOTE + ' ' : ''}Quellen: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>), © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>${pictureCredits([...new Set(tours.flatMap((x) => x.stops.map((s) => s.name)))].map((n) => home.sights.find((s) => s.name === n)))}`;
     }
     /* Ohne Netz bleibt statt des Bildes ein Symbol stehen */
     function hideBrokenPictures() {
@@ -1856,6 +1857,47 @@ if (typeof window === 'undefined') {
     }
 
     /* --- Tagesablauf mit Stationen, gemeinsam für Must-sees und Touren ------------- */
+    /* --- Preise: Erwachsene aus dem Ausland, pro Person, in Baht, recherchiert im Dezember 2026 ---- */
+    const BAHT_PER_EURO = 37;
+    /* Preis einer Station als [von, bis]. Gefundene Wikipedia-Orte bekommen ihn aus der festen Liste, null = unbekannt. */
+    function priceOf(s) {
+      let hit = s;
+      if (s.price === undefined) {
+        const name = s.name.toLowerCase();
+        hit = MUST_SEES.flatMap((x) => x.sights).find((x) => !x.far && distance(x, s) < 2 && (x.name.toLowerCase() === name || (x.also || []).some((a) => name.includes(a))));
+      }
+      if (!hit || hit.price === undefined) return null;
+      const [low, high = low] = [hit.price].flat();
+      return { low, high, note: hit.priceNote || '' };
+    }
+    const range = (a, b, show) => (show(a) === show(b) ? show(a) : `${show(a)} bis ${show(b)}`);
+    /* Eigener Kurs der Reise, wenn er zu Baht passt, sonst ein fester ungefährer Kurs für Euro */
+    function bahtText(t, low, high) {
+      const whole = (n) => new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 }).format(n);
+      const rate = t.currency === 'THB' && t.homeCurrency !== 'THB' && t.rate > 5 ? t.rate : t.homeCurrency === 'EUR' ? BAHT_PER_EURO : 0;
+      const home = rate ? ` (ca.\u00a0${range(low / rate, high / rate, whole)}\u00a0${t.homeCurrency === 'EUR' ? '€' : t.homeCurrency})` : '';
+      return `${range(low, high, whole)}\u00a0Baht${home}`;
+    }
+    const pricePlain = (t, s) => {
+      const p = priceOf(s);
+      return !p ? '' : !p.high ? 'Kein Eintritt' : `Etwa ${bahtText(t, p.low, p.high)}${p.note ? `, ${p.note}` : ''}`;
+    };
+    const priceLine = (t, s) => html`<p class="stop-price">${icon('wallet')}<span>${pricePlain(t, s) || html`Preis unbekannt, <a href="https://www.google.com/search?q=${encodeURIComponent(s.name + ' Eintritt Preis')}" target="_blank" rel="noopener noreferrer">nachsehen</a>`}</span></p>`;
+    /* Summe der gewählten Stationen. Fehlt ein Preis, ist sie als unvollständig zu erkennen. */
+    function priceSum(t, sights) {
+      if (!sights.length) return '';
+      const known = sights.map(priceOf).filter(Boolean);
+      const missing = sights.length - known.length;
+      const low = known.reduce((n, p) => n + p.low, 0);
+      const high = known.reduce((n, p) => n + p.high, 0);
+      const gap = missing ? `, dazu ${missing === 1 ? 'eine Station' : `${missing} Stationen`} mit unbekanntem Preis` : '';
+      if (!known.length) return 'Eintrittspreise nicht bekannt';
+      if (!high) return missing ? `Bekannte Stationen kosten keinen Eintritt${gap}` : 'Kein Eintritt';
+      return `${missing ? 'Mindestens' : 'Etwa'} ${bahtText(t, low, high)} pro Person${gap}`;
+    }
+    const sumLine = (t, sights) => (sights.length ? html`<p class="price-sum">${icon('wallet')}<span>${priceSum(t, sights)}</span></p>` : '');
+    const PRICE_NOTE = 'Preise für Erwachsene aus dem Ausland, Stand Dezember 2026, ohne Fahrten und Essen. Euro sind grob umgerechnet.';
+
     /* Abgewählte Stationen, nur bis zum Schließen der App */
     const skippedStops = new Set();
     const clockAt = (min) => (min < 1440 ? `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}` : '');
@@ -1864,14 +1906,14 @@ if (typeof window === 'undefined') {
     const lasting = (min) => (min < 90 ? `${Math.max(5, Math.round(min / 5) * 5)} Min.` : `${plainNum(Math.round(min / 30) / 2)} Std.`);
     const legText = (leg) => html`<p class="stop-leg">${icon(leg.walk ? 'footprints' : 'car')}<span>etwa ${lasting(leg.minutes)} ${leg.walk ? 'zu Fuß' : 'mit Taxi oder Bahn'} · ${plainNum(Math.max(0.1, Math.round(leg.km * 10) / 10))} km</span></p>`;
     /* stops: [{ s, key, time, leg, href }] */
-    const stopList = (stops) => html`<ol class="stops">${stops.map(({ s, key, time, leg, href }, i) => {
+    const stopList = (t, stops) => html`<ol class="stops">${stops.map(({ s, key, time, leg, href }, i) => {
       const on = !skippedStops.has(key);
       return html`<li class="${on ? '' : 'off'}">
         ${on && leg ? legText(leg) : ''}
         <div class="stop-head"><b class="num">${on ? time : 'Weggelassen'}</b><span class="muted small">${on ? `etwa ${lasting(stayMinutes(s))}` : ''}</span>
           <label class="check"><input type="checkbox" id="stop-${placeKey(key).replace(/[^a-z0-9]+/g, '-')}-${i}" data-change="stop-toggle" data-key="${key}"${on ? new Safe(' checked') : ''} aria-label="${s.name} besuchen">${icon('check')}</label></div>
         <div class="stop-body"><span class="stop-pic">${icon('landmark')}${s.pic ? html`<img src="${s.pic.src}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
-          <div><h4><a href="${href}" target="_blank" rel="noopener noreferrer">${s.name}</a></h4>${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div></div></li>`;
+          <div><h4><a href="${href}" target="_blank" rel="noopener noreferrer">${s.name}</a></h4>${on ? priceLine(t, s) : ''}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div></div></li>`;
     })}</ol>`;
 
     /* --- Must-sees für den Reisezeitraum --------------------------------------------
@@ -1881,40 +1923,39 @@ if (typeof window === 'undefined') {
     const MUST_SEES = [{
       place: 'Bangkok, Thailand', match: /bangkok|krung thep|suvarnabhumi|don mueang|\b(BKK|DMK)\b/i, near: 3,
       sights: [
-        { name: 'Großer Palast & Wat Phra Kaeo', minutes: 120, pic: ['c/c7/0005574_-_Wat_Phra_Kaew_006.jpg', 'Preecha.MJ', 'CC BY-SA 4.0'], maps: 'Grand Palace', also: ['grand palace', 'großer palast', 'königspalast', 'wat phra ka'], when: 'm', about: 'Der frühere Königspalast mit dem Tempel des Smaragd-Buddhas. Täglich ab 8:30 Uhr, letzter Einlass 15:30 Uhr. An Tagen mit königlichen Zeremonien geschlossen. Schultern und Knie bedecken.', lat: 13.7500, lon: 100.4914 },
-        { name: 'Wat Pho', minutes: 75, pic: ['5/53/พระพุทธไสยาสวัดพระเชตุพน.jpg', 'Mastertongapollo', 'CC BY-SA 4.0'], also: ['liegender buddha', 'reclining buddha'], about: 'Tempel des riesigen liegenden Buddhas, zu Fuß vom Großen Palast erreichbar.', lat: 13.7465, lon: 100.4930 },
-        { name: 'Wat Arun', minutes: 60, pic: ['2/2a/เจดีย์ประธานทรงปรางค์วัดอรุณ2.jpg', 'Mastertongapollo', 'CC BY-SA 4.0'], also: ['tempel der morgenröte', 'temple of dawn'], about: 'Der Tempel der Morgenröte am anderen Flussufer, mit der Fähre ab Tha Tien. Schließt gegen 18 Uhr.', lat: 13.7437, lon: 100.4889 },
-        { name: 'Chinatown (Yaowarat)', minutes: 120, pic: ['9/9e/(2022)_ตึกแถวริมถนนเยาวราช_เขตสัมพันธวงศ์_กรุงเทพมหานคร_(4).jpg', 'กสิณธร ราชโอรส', 'CC BY-SA 4.0'], maps: 'Yaowarat Road', also: ['chinatown', 'yaowarat'], when: 'e', about: 'Garküchen und Leuchtreklamen, richtig los geht es erst nach Einbruch der Dunkelheit.', lat: 13.7406, lon: 100.5095 },
-        { name: 'Chatuchak-Wochenendmarkt', minutes: 150, pic: ['3/33/Bangkok_-_Jatujak_Market_02.JPG', 'Azreey', 'CC BY-SA 3.0'], maps: 'Chatuchak Weekend Market', also: ['chatuchak', 'jatujak'], days: [6, 0], when: 'm', about: 'Einer der größten Märkte der Welt. Samstag und Sonntag, etwa 9 bis 18 Uhr.', lat: 13.7999, lon: 100.5500 },
-        { name: 'Jim-Thompson-Haus', minutes: 75, pic: ['c/c0/Main_House_of_Jim_Thompson_photo_Don_Ramey_Logan.jpg', 'Don Ramey Logan', 'CC BY-SA 3.0'], maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], when: 'n', about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
-        { name: 'Wat Saket (Goldener Berg)', minutes: 60, pic: ['a/a4/วัดสระเกศ-2.jpg', 'BerryJ', 'CC BY-SA 4.0'], maps: 'Wat Saket Golden Mount', also: ['wat saket', 'golden mount', 'goldener berg'], about: 'Tempel auf einem Hügel mit Rundblick über die Altstadt. Täglich 7 bis 19 Uhr.', lat: 13.7538, lon: 100.5067 },
-        { name: 'Wat Traimit (Goldener Buddha)', minutes: 45, pic: ['7/79/0005387_-_Wat_Traimitr_Withayaram_003.jpg', 'Preecha.MJ', 'CC BY-SA 4.0'], maps: 'Wat Traimit', also: ['wat traimit', 'goldener buddha', 'golden buddha'], about: 'Große Buddha-Statue aus massivem Gold am Rand von Chinatown. Täglich 8 bis 17 Uhr.', lat: 13.7377, lon: 100.5137 },
-        { name: 'Asiatique The Riverfront', minutes: 120, pic: ['8/8b/Asiatique_(II).jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], also: ['asiatique'], when: 'e', about: 'Abendlicher Markt mit Restaurants am Fluss. Gratis-Boot ab Sathorn Pier, neben der Station Saphan Taksin.', lat: 13.7045, lon: 100.5031 },
-        { name: 'Lumphini-Park', minutes: 60, pic: ['3/3e/Aerial_view_of_Lumphini_Park.jpg', 'Terence Ong', 'CC BY 2.5'], maps: 'Lumphini Park', also: ['lumphini', 'lumpini'], about: 'Grüne Pause mitten in der Stadt, am See leben große Warane.', lat: 13.7314, lon: 100.5414 },
-        { name: 'Erawan-Schrein', minutes: 20, pic: ['b/bb/Erawan_statue_restored.jpg', 'Lerdsuwa', 'CC BY-SA 3.0'], maps: 'Erawan Shrine', also: ['erawan shrine', 'erawan-schrein'], about: 'Viel besuchter Hindu-Schrein zwischen den Einkaufszentren.', lat: 13.7443, lon: 100.5405 },
-        { name: 'Ayutthaya (Tagesausflug)', minutes: 480, pic: ['4/40/Buddha_head_in_bodhi_tree,_Wat_Mahathat.jpg', 'Jatoo', 'CC BY-SA 4.0'], maps: 'Ayutthaya Historical Park', also: ['ayutthaya'], when: 'd', far: true, about: 'Ruinen der alten Königsstadt, Welterbe rund 80 km nördlich. Mit Zug oder geführter Tour.', lat: 14.3569, lon: 100.5680 },
-        { name: 'Wat Benchamabophit (Marmortempel)', minutes: 45, pic: ['3/30/Wat_Benjamabophit1.jpg', 'Kriengsak Jirasirirojanakorn', 'CC BY-SA 4.0'], maps: 'Wat Benchamabophit', also: ['benchamabophit', 'marmortempel', 'marble temple'], about: 'Tempel aus weißem Marmor. Täglich 8 bis 17:30 Uhr.', lat: 13.7666, lon: 100.5141 },
-        { name: 'Khao San Road', minutes: 90, pic: ['4/4b/2016_Bangkok,_Dystrykt_Phra_Nakhon,_Ulica_Khaosan_(08).jpg', 'Marcin Konsek', 'CC BY-SA 4.0'], also: ['khaosan', 'khao san'], when: 'e', about: 'Laute Ausgehmeile der Backpacker mit Bars, Musik und Snacks.', lat: 13.7590, lon: 100.4975 },
-        { name: 'Schwimmender Markt Taling Chan', minutes: 120, pic: ['2/2f/Taling_Chan_floating_market.jpg', 'Paolobon140', 'CC0'], maps: 'Taling Chan Floating Market', also: ['taling chan'], days: [6, 0], when: 'm', about: 'Kleiner schwimmender Markt am Stadtrand. Samstag und Sonntag, 8 bis 16:30 Uhr.', lat: 13.7766, lon: 100.4563 },
-        { name: 'Nationalmuseum Bangkok', minutes: 120, pic: ['e/ec/Siwamok_Phiman_Hall_at_Noon.jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], maps: 'Bangkok National Museum', also: ['nationalmuseum', 'national museum'], days: [3, 4, 5, 6, 0], about: 'Kunst und Geschichte Thailands in einem früheren Palast. Montag und Dienstag geschlossen.', lat: 13.7576, lon: 100.4923 },
-        { name: 'Wat Suthat & Riesenschaukel', minutes: 45, pic: ['d/d0/(2019)_วัดสุทัศนเทพวรารามราชวรมหาวิหาร_4.jpg', 'PEAK99', 'CC BY-SA 4.0'], maps: 'Wat Suthat', also: ['wat suthat', 'riesenschaukel', 'giant swing'], about: 'Ruhiger Tempel mit großen Wandmalereien, davor die rote Riesenschaukel.', lat: 13.7513, lon: 100.5010 }
+        { name: 'Großer Palast & Wat Phra Kaeo', price: 500, minutes: 120, pic: ['c/c7/0005574_-_Wat_Phra_Kaew_006.jpg', 'Preecha.MJ', 'CC BY-SA 4.0'], maps: 'Grand Palace', also: ['grand palace', 'großer palast', 'königspalast', 'wat phra ka'], when: 'm', about: 'Der frühere Königspalast mit dem Tempel des Smaragd-Buddhas. Täglich ab 8:30 Uhr, letzter Einlass 15:30 Uhr. An Tagen mit königlichen Zeremonien geschlossen. Schultern und Knie bedecken.', lat: 13.7500, lon: 100.4914 },
+        { name: 'Wat Pho', price: 300, minutes: 75, pic: ['5/53/พระพุทธไสยาสวัดพระเชตุพน.jpg', 'Mastertongapollo', 'CC BY-SA 4.0'], also: ['liegender buddha', 'reclining buddha'], about: 'Tempel des riesigen liegenden Buddhas, zu Fuß vom Großen Palast erreichbar.', lat: 13.7465, lon: 100.4930 },
+        { name: 'Wat Arun', price: 200, minutes: 60, pic: ['2/2a/เจดีย์ประธานทรงปรางค์วัดอรุณ2.jpg', 'Mastertongapollo', 'CC BY-SA 4.0'], also: ['tempel der morgenröte', 'temple of dawn'], about: 'Der Tempel der Morgenröte am anderen Flussufer, mit der Fähre ab Tha Tien. Schließt gegen 18 Uhr.', lat: 13.7437, lon: 100.4889 },
+        { name: 'Chinatown (Yaowarat)', price: 0, minutes: 120, pic: ['9/9e/(2022)_ตึกแถวริมถนนเยาวราช_เขตสัมพันธวงศ์_กรุงเทพมหานคร_(4).jpg', 'กสิณธร ราชโอรส', 'CC BY-SA 4.0'], maps: 'Yaowarat Road', also: ['chinatown', 'yaowarat'], when: 'e', about: 'Garküchen und Leuchtreklamen, richtig los geht es erst nach Einbruch der Dunkelheit.', lat: 13.7406, lon: 100.5095 },
+        { name: 'Chatuchak-Wochenendmarkt', price: 0, minutes: 150, pic: ['3/33/Bangkok_-_Jatujak_Market_02.JPG', 'Azreey', 'CC BY-SA 3.0'], maps: 'Chatuchak Weekend Market', also: ['chatuchak', 'jatujak'], days: [6, 0], when: 'm', about: 'Einer der größten Märkte der Welt. Samstag und Sonntag, etwa 9 bis 18 Uhr.', lat: 13.7999, lon: 100.5500 },
+        { name: 'Jim-Thompson-Haus', price: 250, minutes: 75, pic: ['c/c0/Main_House_of_Jim_Thompson_photo_Don_Ramey_Logan.jpg', 'Don Ramey Logan', 'CC BY-SA 3.0'], maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], when: 'n', about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
+        { name: 'Wat Saket (Goldener Berg)', price: 100, minutes: 60, pic: ['a/a4/วัดสระเกศ-2.jpg', 'BerryJ', 'CC BY-SA 4.0'], maps: 'Wat Saket Golden Mount', also: ['wat saket', 'golden mount', 'goldener berg'], about: 'Tempel auf einem Hügel mit Rundblick über die Altstadt. Täglich 7 bis 19 Uhr.', lat: 13.7538, lon: 100.5067 },
+        { name: 'Wat Traimit (Goldener Buddha)', price: [40, 100], priceNote: 'Ausstellung im Obergeschoss extra', minutes: 45, pic: ['7/79/0005387_-_Wat_Traimitr_Withayaram_003.jpg', 'Preecha.MJ', 'CC BY-SA 4.0'], maps: 'Wat Traimit', also: ['wat traimit', 'goldener buddha', 'golden buddha'], about: 'Große Buddha-Statue aus massivem Gold am Rand von Chinatown. Täglich 8 bis 17 Uhr.', lat: 13.7377, lon: 100.5137 },
+        { name: 'Asiatique The Riverfront', price: 0, minutes: 120, pic: ['8/8b/Asiatique_(II).jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], also: ['asiatique'], when: 'e', about: 'Abendlicher Markt mit Restaurants am Fluss. Gratis-Boot ab Sathorn Pier, neben der Station Saphan Taksin.', lat: 13.7045, lon: 100.5031 },
+        { name: 'Lumphini-Park', price: 0, minutes: 60, pic: ['3/3e/Aerial_view_of_Lumphini_Park.jpg', 'Terence Ong', 'CC BY 2.5'], maps: 'Lumphini Park', also: ['lumphini', 'lumpini'], about: 'Grüne Pause mitten in der Stadt, am See leben große Warane.', lat: 13.7314, lon: 100.5414 },
+        { name: 'Erawan-Schrein', price: 0, minutes: 20, pic: ['b/bb/Erawan_statue_restored.jpg', 'Lerdsuwa', 'CC BY-SA 3.0'], maps: 'Erawan Shrine', also: ['erawan shrine', 'erawan-schrein'], about: 'Viel besuchter Hindu-Schrein zwischen den Einkaufszentren.', lat: 13.7443, lon: 100.5405 },
+        { name: 'Ayutthaya (Tagesausflug)', price: 300, priceNote: 'Sammelticket für sieben Tempel, An- und Rückfahrt extra', minutes: 480, pic: ['4/40/Buddha_head_in_bodhi_tree,_Wat_Mahathat.jpg', 'Jatoo', 'CC BY-SA 4.0'], maps: 'Ayutthaya Historical Park', also: ['ayutthaya'], when: 'd', far: true, about: 'Ruinen der alten Königsstadt, Welterbe rund 80 km nördlich. Mit Zug oder geführter Tour.', lat: 14.3569, lon: 100.5680 },
+        { name: 'Wat Benchamabophit (Marmortempel)', price: [50, 100], minutes: 45, pic: ['3/30/Wat_Benjamabophit1.jpg', 'Kriengsak Jirasirirojanakorn', 'CC BY-SA 4.0'], maps: 'Wat Benchamabophit', also: ['benchamabophit', 'marmortempel', 'marble temple'], about: 'Tempel aus weißem Marmor. Täglich 8 bis 17:30 Uhr.', lat: 13.7666, lon: 100.5141 },
+        { name: 'Khao San Road', price: 0, minutes: 90, pic: ['4/4b/2016_Bangkok,_Dystrykt_Phra_Nakhon,_Ulica_Khaosan_(08).jpg', 'Marcin Konsek', 'CC BY-SA 4.0'], also: ['khaosan', 'khao san'], when: 'e', about: 'Laute Ausgehmeile der Backpacker mit Bars, Musik und Snacks.', lat: 13.7590, lon: 100.4975 },
+        { name: 'Schwimmender Markt Taling Chan', price: 0, minutes: 120, pic: ['2/2f/Taling_Chan_floating_market.jpg', 'Paolobon140', 'CC0'], maps: 'Taling Chan Floating Market', also: ['taling chan'], days: [6, 0], when: 'm', about: 'Kleiner schwimmender Markt am Stadtrand. Samstag und Sonntag, 8 bis 16:30 Uhr.', lat: 13.7766, lon: 100.4563 },
+        { name: 'Nationalmuseum Bangkok', price: [200, 240], minutes: 120, pic: ['e/ec/Siwamok_Phiman_Hall_at_Noon.jpg', 'Supanut Arunoprayote', 'CC BY 4.0'], maps: 'Bangkok National Museum', also: ['nationalmuseum', 'national museum'], days: [3, 4, 5, 6, 0], about: 'Kunst und Geschichte Thailands in einem früheren Palast. Montag und Dienstag geschlossen.', lat: 13.7576, lon: 100.4923 },
+        { name: 'Wat Suthat & Riesenschaukel', price: 100, minutes: 45, pic: ['d/d0/(2019)_วัดสุทัศนเทพวรารามราชวรมหาวิหาร_4.jpg', 'PEAK99', 'CC BY-SA 4.0'], maps: 'Wat Suthat', also: ['wat suthat', 'riesenschaukel', 'giant swing'], about: 'Ruhiger Tempel mit großen Wandmalereien, davor die rote Riesenschaukel.', lat: 13.7513, lon: 100.5010 }
       ]
     }, {
       place: 'Phuket, Thailand', match: /phuket|\bHKT\b/i, near: 7,
       sights: [
-        { name: 'Altstadt von Phuket Town', minutes: 120, pic: ['8/87/Soi_Rommanee,_Phuket_Town.jpg', 'Christophe95', 'CC BY-SA 4.0'], maps: 'Phuket Old Town Thalang Road', also: ['phuket old town', 'altstadt von phuket', 'phuket town'], about: 'Bunte Häuser im sino-portugiesischen Stil, Cafés und Streetart rund um die Thalang Road.', lat: 7.8850, lon: 98.3890 },
-        { name: 'Big Buddha', minutes: 60, pic: ['5/56/The_Big_Buddha,_Phuket.jpg', 'Subhrajyoti07', 'CC BY-SA 4.0'], maps: 'Big Buddha Phuket', also: ['big buddha', 'großer buddha'], about: 'Die 45 Meter hohe weiße Statue mit Blick über die Insel, seit März 2026 wieder geöffnet. Täglich ab 9 Uhr, zeitig vor 18 Uhr da sein. Schultern und Knie bedecken, Affen nicht füttern.', lat: 7.8277, lon: 98.3128 },
-        { name: 'Promthep Cape zum Sonnenuntergang', minutes: 90, pic: ['5/53/Beautiful_Sunset_on_Promthep_Cape,_Phuket_island,_Thailand.jpg', 'Phuket@photographer.net', 'CC BY 2.0'], maps: 'Promthep Cape', also: ['promthep', 'phromthep'], when: 's', about: 'Der bekannteste Platz für den Sonnenuntergang, ganz im Süden. Mindestens 45 Minuten vorher da sein, es wird voll.', lat: 7.7587, lon: 98.3049 },
-        { name: 'Bucht von Phang Nga & James-Bond-Felsen (Tagestour)', minutes: 480, pic: ['e/e3/Isla_Tapu,_Phuket,_Tailandia,_2013-08-20,_DD_36.JPG', 'Diego Delso', 'CC BY-SA 3.0'], maps: 'James Bond Island', also: ['phang nga', 'phang-nga', 'james bond', 'james-bond'], when: 'd', far: true, about: 'Kalkfelsen im grünen Wasser, meist als geführte Bootstour mit Kanufahrt.', lat: 8.2745, lon: 98.5012 },
-        { name: 'Sunday Walking Street (Lard Yai)', minutes: 120, maps: 'Phuket Sunday Walking Street Thalang Road', also: ['lard yai', 'sunday walking', 'walking street phuket'], days: [0], when: 'e', about: 'Nachtmarkt mitten in der Altstadt, nur am Sonntag ab etwa 16 Uhr.', lat: 7.8850, lon: 98.3895 },
-        { name: 'Wat Chalong', minutes: 60, pic: ['8/84/Wat_chalong_pagoda.jpg', 'Lerdsuwa', 'CC BY-SA 3.0'], also: ['wat chalong', 'wat chaithararam'], about: 'Der wichtigste Tempel der Insel, täglich 7 bis 17 Uhr. Schultern und Knie bedecken.', lat: 7.8467, lon: 98.3369 },
-        { name: 'Phi-Phi-Inseln & Maya Bay (Tagestour)', minutes: 480, pic: ['3/34/Maya_Bay,_Thailand_by_Mike_Clegg_Photography.jpg', 'Mike Clegg', 'CC BY-SA 4.0'], maps: 'Maya Bay', also: ['phi phi', 'phi-phi', 'maya bay'], when: 'd', far: true, months: [1, 2, 3, 4, 5, 6, 7, 10, 11, 12], about: 'Berühmte Strände und Schnorchelplätze, mit dem Schnellboot. Maya Bay ist im August und September geschlossen.', lat: 7.6780, lon: 98.7660 },
-        { name: 'Aussichtspunkt Karon', minutes: 30, pic: ['6/64/Three_beaches.jpg', 'Frank Overzier', 'CC BY-SA 3.0'], maps: 'Karon Viewpoint', also: ['karon viewpoint', 'aussichtspunkt karon', 'three beaches'], about: 'Blick über die drei Buchten Kata Noi, Kata und Karon.', lat: 7.7977, lon: 98.3020 },
-        { name: 'Kata Beach', minutes: 120, pic: ['3/33/Kata_beach_morning_2.jpg', 'HutheMeow', 'CC BY-SA 4.0'], also: ['kata beach', 'strand von kata'], about: 'Breiter Badestrand im Südwesten. Bei roten Flaggen nicht ins Wasser.', lat: 7.8206, lon: 98.2976 },
-        { name: 'Naka-Wochenendmarkt', minutes: 90, maps: 'Naka Weekend Market', also: ['naka weekend', 'naka market', 'naka-wochenend'], days: [6, 0], when: 'e', about: 'Großer Markt mit Essen und Kleidung. Samstag und Sonntag ab 16 Uhr.', lat: 7.8790, lon: 98.3660 },
-        { name: 'Bangla Road in Patong', minutes: 90, pic: ['2/2c/Bangla_Road_Patong_Thajsko_2018_5.jpg', 'Karelj', 'gemeinfrei'], maps: 'Bangla Road Patong', also: ['bangla'], when: 'e', about: 'Die laute Partymeile der Insel, abends für Autos gesperrt.', lat: 7.8937, lon: 98.2965 },
-        { name: 'Similan-Inseln (Tagestour)', minutes: 540, pic: ['f/fb/Similan_Islands_Beach.jpg', 'Electrostatico', 'CC BY-SA 2.0'], maps: 'Similan Islands', also: ['similan'], when: 'd', far: true, months: [11, 12, 1, 2, 3, 4], about: 'Schnorcheln in sehr klarem Wasser. Nur von Mitte Oktober bis Mitte Mai geöffnet, früh buchen.', lat: 8.6550, lon: 97.6410 },
-        { name: 'Freedom Beach', minutes: 150, pic: ['b/b2/20221108_Freedom_Beach_auf_Phuket_(2).jpg', 'Joachim Lutz', 'CC BY-SA 4.0'], also: ['freedom beach'], about: 'Ruhiger Strand mit weißem Sand, erreichbar per Boot ab Patong oder über einen steilen Weg.', lat: 7.8757, lon: 98.2757 }
+        { name: 'Altstadt von Phuket Town', price: 0, minutes: 120, pic: ['8/87/Soi_Rommanee,_Phuket_Town.jpg', 'Christophe95', 'CC BY-SA 4.0'], maps: 'Phuket Old Town Thalang Road', also: ['phuket old town', 'altstadt von phuket', 'phuket town'], about: 'Bunte Häuser im sino-portugiesischen Stil, Cafés und Streetart rund um die Thalang Road.', lat: 7.8850, lon: 98.3890 },
+        { name: 'Big Buddha', price: 0, minutes: 60, pic: ['5/56/The_Big_Buddha,_Phuket.jpg', 'Subhrajyoti07', 'CC BY-SA 4.0'], maps: 'Big Buddha Phuket', also: ['big buddha', 'großer buddha'], about: 'Die 45 Meter hohe weiße Statue mit Blick über die Insel, seit März 2026 wieder geöffnet. Täglich ab 9 Uhr, zeitig vor 18 Uhr da sein. Schultern und Knie bedecken, Affen nicht füttern.', lat: 7.8277, lon: 98.3128 },
+        { name: 'Promthep Cape zum Sonnenuntergang', price: 0, minutes: 90, pic: ['5/53/Beautiful_Sunset_on_Promthep_Cape,_Phuket_island,_Thailand.jpg', 'Phuket@photographer.net', 'CC BY 2.0'], maps: 'Promthep Cape', also: ['promthep', 'phromthep'], when: 's', about: 'Der bekannteste Platz für den Sonnenuntergang, ganz im Süden. Mindestens 45 Minuten vorher da sein, es wird voll.', lat: 7.7587, lon: 98.3049 },
+        { name: 'Bucht von Phang Nga & James-Bond-Felsen (Tagestour)', price: [1550, 2500], priceNote: 'geführte Tour mit 300 Baht Parkgebühr', minutes: 480, pic: ['e/e3/Isla_Tapu,_Phuket,_Tailandia,_2013-08-20,_DD_36.JPG', 'Diego Delso', 'CC BY-SA 3.0'], maps: 'James Bond Island', also: ['phang nga', 'phang-nga', 'james bond', 'james-bond'], when: 'd', far: true, about: 'Kalkfelsen im grünen Wasser, meist als geführte Bootstour mit Kanufahrt.', lat: 8.2745, lon: 98.5012 },
+        { name: 'Sunday Walking Street (Lard Yai)', price: 0, minutes: 120, maps: 'Phuket Sunday Walking Street Thalang Road', also: ['lard yai', 'sunday walking', 'walking street phuket'], days: [0], when: 'e', about: 'Nachtmarkt mitten in der Altstadt, nur am Sonntag ab etwa 16 Uhr.', lat: 7.8850, lon: 98.3895 },
+        { name: 'Wat Chalong', price: 0, minutes: 60, pic: ['8/84/Wat_chalong_pagoda.jpg', 'Lerdsuwa', 'CC BY-SA 3.0'], also: ['wat chalong', 'wat chaithararam'], about: 'Der wichtigste Tempel der Insel, täglich 7 bis 17 Uhr. Schultern und Knie bedecken.', lat: 7.8467, lon: 98.3369 },
+        { name: 'Phi-Phi-Inseln & Maya Bay (Tagestour)', price: [1800, 2500], priceNote: 'geführte Tour mit 400 Baht Parkgebühr', minutes: 480, pic: ['3/34/Maya_Bay,_Thailand_by_Mike_Clegg_Photography.jpg', 'Mike Clegg', 'CC BY-SA 4.0'], maps: 'Maya Bay', also: ['phi phi', 'phi-phi', 'maya bay'], when: 'd', far: true, months: [1, 2, 3, 4, 5, 6, 7, 10, 11, 12], about: 'Berühmte Strände und Schnorchelplätze, mit dem Schnellboot. Maya Bay ist im August und September geschlossen.', lat: 7.6780, lon: 98.7660 },
+        { name: 'Aussichtspunkt Karon', price: 0, minutes: 30, pic: ['6/64/Three_beaches.jpg', 'Frank Overzier', 'CC BY-SA 3.0'], maps: 'Karon Viewpoint', also: ['karon viewpoint', 'aussichtspunkt karon', 'three beaches'], about: 'Blick über die drei Buchten Kata Noi, Kata und Karon.', lat: 7.7977, lon: 98.3020 },
+        { name: 'Kata Beach', price: 0, minutes: 120, pic: ['3/33/Kata_beach_morning_2.jpg', 'HutheMeow', 'CC BY-SA 4.0'], also: ['kata beach', 'strand von kata'], about: 'Breiter Badestrand im Südwesten. Bei roten Flaggen nicht ins Wasser.', lat: 7.8206, lon: 98.2976 },
+        { name: 'Naka-Wochenendmarkt', price: 0, minutes: 90, maps: 'Naka Weekend Market', also: ['naka weekend', 'naka market', 'naka-wochenend'], days: [6, 0], when: 'e', about: 'Großer Markt mit Essen und Kleidung. Samstag und Sonntag ab 16 Uhr.', lat: 7.8790, lon: 98.3660 },
+        { name: 'Bangla Road in Patong', price: 0, minutes: 90, pic: ['2/2c/Bangla_Road_Patong_Thajsko_2018_5.jpg', 'Karelj', 'gemeinfrei'], maps: 'Bangla Road Patong', also: ['bangla'], when: 'e', about: 'Die laute Partymeile der Insel, abends für Autos gesperrt.', lat: 7.8937, lon: 98.2965 },
+        { name: 'Similan-Inseln (Tagestour)', price: [2200, 5000], priceNote: 'geführte Tour mit 500 Baht Parkgebühr', minutes: 540, pic: ['f/fb/Similan_Islands_Beach.jpg', 'Electrostatico', 'CC BY-SA 2.0'], maps: 'Similan Islands', also: ['similan'], when: 'd', far: true, months: [11, 12, 1, 2, 3, 4], about: 'Schnorcheln in sehr klarem Wasser. Nur von Mitte Oktober bis Mitte Mai geöffnet, früh buchen.', lat: 8.6550, lon: 97.6410 }
       ]
     }];
     MUST_SEES.forEach((x) => { x.sights = x.sights.map((y) => ({ ...y, kind: '', url: '', pic: y.pic && wikiPicture(...y.pic) })); });
@@ -2068,11 +2109,12 @@ if (typeof window === 'undefined') {
       const picked = day ? mustPicked(t, day) : [];
       if (!picked.length) return;
       mustPins[mustPinKey(t, city)] = plan.days.flatMap((d) => (d === day ? picked : d.items).map((x) => [x.s.name, d.date]));
-      removeWithUndo(`${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })} im Tagesplan`, () => { t.activities.push(...picked.map((x) => mustActivity(city, x.s, date, x.time))); });
+      removeWithUndo(`${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })} im Tagesplan`, () => { t.activities.push(...picked.map((x) => mustActivity(t, city, x.s, date, x.time))); });
     }
 
     const mustPlace = (city, s) => `${s.maps || s.name}, ${city}`.slice(0, 300);
-    const mustActivity = (city, s, date, time) => ({ id: uid(), date, time, title: s.name, place: mustPlace(city, s), note: s.about, done: false, url: '', tip: '' });
+    const withPrice = (t, s) => [s.about, pricePlain(t, s) && `${pricePlain(t, s)} (Stand Dezember 2026).`].filter(Boolean).join(' ');
+    const mustActivity = (t, city, s, date, time) => ({ id: uid(), date, time, title: s.name, place: mustPlace(city, s), note: withPrice(t, s), done: false, url: '', tip: '' });
     const mustWeekdays = (s) => (s.days ? s.days.map((d) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]).join(', ') : '');
 
     function mustView(t) {
@@ -2095,6 +2137,7 @@ if (typeof window === 'undefined') {
       return html`${picker}${error}
         ${count ? html`<p class="muted">${plural(count, 'Vorschlag', 'Vorschläge')} für deine Reise vom ${fmtRange(t.start, t.end)}, auf freie Tageszeiten verteilt. Flüge und Züge aus der Übersicht sind berücksichtigt. Was du schon geplant hast, bleibt unverändert.</p>
           <button class="btn primary" id="must-all" data-action="must-all"${chosen ? '' : new Safe(' disabled')}>${icon('calendar-plus')} ${chosen === count ? 'Alle' : `${chosen} von ${count}`} in den Tagesplan</button>
+          ${plan.own ? html`<p class="muted small">Eintritte und Touren aller gewählten Stationen zusammen: <b>${priceSum(t, plan.days.flatMap((d) => mustPicked(t, d).map((x) => x.s))) || 'nichts ausgewählt'}</b>. ${PRICE_NOTE}</p>` : ''}
           <p class="muted small">Stationen, die du nicht willst, einfach abwählen. Zeiten und Wege sind geschätzt.</p>
           <div class="tours must-days">${plan.days.map((d) => {
             const picked = mustPicked(t, d);
@@ -2104,14 +2147,15 @@ if (typeof window === 'undefined') {
             const last = picked.at(-1);
             return html`<article class="panel tour"><h3>${fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
               <p class="muted small num">${last ? `${plural(picked.length, 'Station', 'Stationen')} · ${picked[0].time} bis etwa ${clockAt(roundFive(toMinutes(last.time) + stayMinutes(last.s))) || 'Mitternacht'} Uhr` : 'Keine Station ausgewählt'}</p>
-              ${stopList(d.items.map(({ s, time }) => ({ s, time, key: mustStopKey(t, d.date, s), leg: legs.get(s), href: mapsUrl(mustPlace(city, s)) })))}
+              ${sumLine(t, picked.map((x) => x.s))}
+              ${stopList(t, d.items.map(({ s, time }) => ({ s, time, key: mustStopKey(t, d.date, s), leg: legs.get(s), href: mapsUrl(mustPlace(city, s)) })))}
               <div class="row"><button class="btn" id="must-day-${d.date}" data-action="must-day" data-date="${d.date}"${picked.length ? '' : new Safe(' disabled')}>${icon('calendar-plus')} Tag übernehmen</button>
                 ${links.map((url, k) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} Route${links.length > 1 ? `, Teil ${k + 1}` : ''}</a>`)}</div></article>`;
           })}</div>`
           : html`<p class="empty">${phase(t) === 'past' ? 'Diese Reise ist schon vorbei.' : plan.unclear ? `Noch ist nicht klar, an welchen Tagen du in ${name} bist. Trage in der Übersicht deine Unterkunft oder den Flug dorthin ein, dann werden die Vorschläge passend verteilt.` : plan.rest.length ? 'In deinem Zeitraum ist keine freie Tageszeit mehr übrig. Unten kannst du trotzdem etwas auswählen.' : plan.planned.length ? 'Alle Must-sees stehen schon in deinem Tagesplan.' : 'Hier wurden keine Sehenswürdigkeiten gefunden.'}</p>`}
-        ${plan.rest.length && phase(t) !== 'past' ? html`<details class="must-more"><summary>Wenn noch Zeit ist (${plan.rest.length})</summary><ul class="must">${plan.rest.map((s) => html`<li><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s)}</li>`)}</ul></details>` : ''}
+        ${plan.rest.length && phase(t) !== 'past' ? html`<details class="must-more"><summary>Wenn noch Zeit ist (${plan.rest.length})</summary><ul class="must">${plan.rest.map((s) => html`<li><div>${link(s)}${priceLine(t, s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s)}</li>`)}</ul></details>` : ''}
         ${plan.planned.length ? html`<p class="muted small">Schon im Tagesplan: ${plan.planned.map((s) => s.name).join(', ')}</p>` : ''}
-        ${plan.own ? html`<p class="muted small">Auswahl von Claude, Stand Dezember 2026. Öffnungszeiten können sich ändern, prüfe sie kurz vorher.${/bangkok/i.test(city) ? html` Für den Großen Palast hilft die <a href="https://www.royalgrandpalace.th/" target="_blank" rel="noopener noreferrer">offizielle Seite</a>.` : ''}</p>`
+        ${plan.own ? html`<p class="muted small">Auswahl von Claude, Stand Dezember 2026. Öffnungszeiten und Preise können sich ändern, prüfe sie kurz vorher.${/bangkok/i.test(city) ? html` Für den Großen Palast hilft die <a href="https://www.royalgrandpalace.th/" target="_blank" rel="noopener noreferrer">offizielle Seite</a>.` : ''}</p>`
           : html`<p class="muted small">Ausgewählt danach, wie oft Wikipedia sie erwähnt. Öffnungszeiten sind nicht berücksichtigt. Quelle: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>)</p>`}
         ${pictureCredits(plan.days.flatMap((d) => d.items.map((x) => x.s)))}`;
     }
@@ -2119,7 +2163,7 @@ if (typeof window === 'undefined') {
     function mustAll(t) {
       const city = mustCity(t);
       const plan = mustPlan(t, city);
-      const items = plan.days.flatMap((d) => mustPicked(t, d).map((x) => mustActivity(city, x.s, d.date, x.time)));
+      const items = plan.days.flatMap((d) => mustPicked(t, d).map((x) => mustActivity(t, city, x.s, d.date, x.time)));
       if (!items.length) return;
       removeWithUndo(`${plural(items.length, 'Must-see', 'Must-sees')} im Tagesplan`, () => { t.activities.push(...items); });
     }
@@ -2139,7 +2183,7 @@ if (typeof window === 'undefined') {
           if (s.days && !s.days.includes(toUTC(f.date).getUTCDay())) return [`An diesem Wochentag ist geschlossen. Geöffnet: ${mustWeekdays(s)}.`, 'date'];
           if (s.months && !s.months.includes(Number(f.date.slice(5, 7)))) return ['In diesem Monat ist dort geschlossen.', 'date'];
           closeDialog();
-          removeWithUndo(`${s.name} im Tagesplan`, () => { t.activities.push(mustActivity(city, s, f.date, isTime(f.time) ? f.time : '')); });
+          removeWithUndo(`${s.name} im Tagesplan`, () => { t.activities.push(mustActivity(t, city, s, f.date, isTime(f.time) ? f.time : '')); });
         }
       });
     }
@@ -2167,7 +2211,7 @@ if (typeof window === 'undefined') {
             for (const s of tour.stops) {
               /* Auf 5 Minuten runden, nach Mitternacht ohne Uhrzeit */
               const time = clockAt(roundFive(h * 60 + m + s.after));
-              t.activities.push({ id: uid(), date: f.date, time, title: s.name, place: stopPlace(t, spot, s).slice(0, 300), note: s.about, done: false, url: '', tip: '' });
+              t.activities.push({ id: uid(), date: f.date, time, title: s.name, place: stopPlace(t, spot, s).slice(0, 300), note: withPrice(t, s), done: false, url: '', tip: '' });
             }
           });
         }

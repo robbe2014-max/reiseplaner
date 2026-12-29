@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v4';
+  const CACHE = 'reiseplaner-v5';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -62,7 +62,9 @@ if (typeof window === 'undefined') {
   (() => {
     const STORE_KEY = 'reiseplaner.data';
     const THEME_KEY = 'reiseplaner.theme';
-    const DATA_VERSION = 3;
+    const DATA_VERSION = 4;
+    const WEATHER_KEY = 'reiseplaner.wetter';
+    const SAFETY_KEY = 'reiseplaner.data.vor-v4';
     const MAX_DAYS = 366;
 
     /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
@@ -105,6 +107,15 @@ if (typeof window === 'undefined') {
       'umbrella': '<path d="M12 13v7a2 2 0 0 0 4 0"/><path d="M12 2v2"/><path d="M20.992 13a1 1 0 0 0 .97-1.274 10.284 10.284 0 0 0-19.923 0A1 1 0 0 0 3 13z"/>',
       'martini': '<path d="M12 12 4.207 4.207A.707.707 0 0 1 4.707 3h14.586a.707.707 0 0 1 .5 1.207z"/><path d="M12 12v10"/><path d="M7 22h10"/>',
       'shopping-cart': '<path d="m2.05 2.05 1.099-.028a1 1 0 0 1 1.008.815l2.69 14.347A1 1 0 0 0 7.83 18H18"/><path d="M4.563 5h16.435a1 1 0 0 1 .981 1.204l-1.026 6.226A2 2 0 0 1 18.962 14H6.25"/><circle cx="18" cy="20" r="2"/><circle cx="8" cy="20" r="2"/>',
+      'cloud-sun': '<path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6"/>',
+      'cloud': '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/>',
+      'cloud-fog': '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 17H7"/><path d="M17 21H9"/>',
+      'cloud-drizzle': '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 19v1"/><path d="M8 14v1"/><path d="M16 19v1"/><path d="M16 14v1"/><path d="M12 21v1"/><path d="M12 16v1"/>',
+      'cloud-rain': '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/>',
+      'cloud-snow': '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 15h.01"/><path d="M8 19h.01"/><path d="M12 17h.01"/><path d="M12 21h.01"/><path d="M16 15h.01"/><path d="M16 19h.01"/>',
+      'cloud-lightning': '<path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"/><path d="m13 12-3 5h4l-3 5"/>',
+      'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
+      'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
       'pill': '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7"/><path d="m8.5 8.5 7 7"/>'
     };
 
@@ -328,6 +339,8 @@ if (typeof window === 'undefined') {
       if (!t || typeof t !== 'object' || !text(t.destination) || !isDate(t.start)) return null;
       let end = isDate(t.end) && t.end >= t.start ? t.end : t.start;
       if (diffDays(t.start, end) >= MAX_DAYS) end = addDays(t.start, MAX_DAYS - 1);
+      const people = list(t.people).filter((x) => text(x.name, 60)).slice(0, 30).map((x) => ({ id: safeId(x.id), name: text(x.name, 60) }));
+      const person = (id) => (people.some((x) => x.id === id) ? id : '');
       return {
         id: safeId(t.id),
         demo: t.demo === true,
@@ -387,8 +400,18 @@ if (typeof window === 'undefined') {
           title: text(e.title) || 'Ausgabe',
           category: EXPENSE_CATS.includes(e.category) ? e.category : 'Sonstiges',
           amount: number(e.amount),
-          local: e.local === true
+          local: e.local === true,
+          /* Ausgaben aus älteren Versionen haben keinen Zahler. Leere Liste bei split = alle zahlen mit. */
+          paidBy: person(e.paidBy),
+          split: [...new Set(Array.isArray(e.split) ? e.split.filter(person) : [])]
         })),
+        people,
+        /* Bereits beglichene Schulden, Betrag in Heimatwährung */
+        payments: list(t.payments).filter((x) => person(x.from) && person(x.to) && x.from !== x.to && number(x.amount)).map((x) => ({
+          id: safeId(x.id), from: x.from, to: x.to, amount: number(x.amount), date: isDate(x.date) ? x.date : t.start
+        })),
+        /* Abweichender Ort für die Vorhersage, sonst gilt das Reiseziel */
+        weatherPlace: text(t.weatherPlace),
         transfer: { ...boundGroup('transfer', t.transfer), time: isDateTime(obj(t.transfer).time) ? t.transfer.time : '' },
         hotel: boundGroup('hotel', t.hotel),
         emergency: boundGroup('emergency', t.emergency),
@@ -416,13 +439,24 @@ if (typeof window === 'undefined') {
         return;
       }
       try {
-        state.trips = list(JSON.parse(raw).trips).map(normalizeTrip).filter(Boolean);
+        const data = JSON.parse(raw);
+        state.trips = list(data.trips).map(normalizeTrip).filter(Boolean);
+        keepSafetyCopy(raw, data.version);
       } catch {
         /* Beschädigte Daten nie stillschweigend überschreiben */
         try { localStorage.setItem(STORE_KEY + '.beschaedigt', raw); } catch { /* kein Platz */ }
         state.trips = [];
         storageProblem = 'Die gespeicherten Daten waren nicht lesbar. Spiele dein letztes Backup ein.';
       }
+    }
+
+    /* Vor der Umstellung auf Datenversion 4 den alten Stand unverändert aufheben (60 Tage) */
+    function keepSafetyCopy(raw, version) {
+      try {
+        const old = JSON.parse(localStorage.getItem(SAFETY_KEY));
+        if (!old && !(version >= 4)) localStorage.setItem(SAFETY_KEY, JSON.stringify({ at: Date.now(), raw }));
+        else if (old && Date.now() - old.at > 60 * 864e5) localStorage.removeItem(SAFETY_KEY);
+      } catch { /* kein Platz: die Reisen selbst bleiben unberührt */ }
     }
 
     function save() {
@@ -448,6 +482,7 @@ if (typeof window === 'undefined') {
     function demoTrip() {
       const start = addDays(today(), 24);
       const d = (n) => addDays(start, n);
+      const [ich, mia] = [uid(), uid()];
       const packed = ['Reisepass / Personalausweis', 'Kreditkarte', 'Reiseadapter', 'Powerbank', 'Bequeme Schuhe'];
       return normalizeTrip({
         demo: true,
@@ -473,10 +508,11 @@ if (typeof window === 'undefined') {
         ],
         packing: PACKING_TEMPLATE.map(([name, items]) => ({ name, items: items.map((n) => ({ name: n, done: packed.includes(n) })) })),
         expenses: [
-          { date: today(), title: 'Hin- und Rückflug', category: 'Transport', amount: 890, local: false },
-          { date: today(), title: 'Anzahlung Hotel', category: 'Unterkunft', amount: 48000, local: true },
-          { date: today(), title: 'Shinkansen-Tickets', category: 'Transport', amount: 14000, local: true }
+          { date: today(), title: 'Hin- und Rückflug', category: 'Transport', amount: 890, local: false, paidBy: ich },
+          { date: today(), title: 'Anzahlung Hotel', category: 'Unterkunft', amount: 48000, local: true, paidBy: mia },
+          { date: today(), title: 'Shinkansen-Tickets', category: 'Transport', amount: 14000, local: true, paidBy: mia }
         ],
+        people: [{ id: ich, name: 'Alex' }, { id: mia, name: 'Mia' }],
         transfer: { airport: 'HND', terminal: 'Terminal 3', time: d(1) + 'T09:55', provider: 'Flughafenbus (Beispiel)', code: 'BUS-DEMO', note: 'Treffpunkt: Ankunftshalle, Bussteig 6. Tickets am Schalter gegenüber vom Ausgang.' },
         hotel: { name: 'Beispielhotel Asakusa', address: 'Asakusa, Taito, Tokio', localAddress: '東京都台東区浅草' },
         emergency: { number: '110 / 119', policy: 'DEMO-000000' },
@@ -556,6 +592,213 @@ if (typeof window === 'undefined') {
 
     const bar = (pct, label, over = false) => html`<div class="bar${over ? ' over' : ''}" role="progressbar" aria-label="${label}" aria-valuenow="${clamp(Math.round(pct), 0, 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${clamp(pct, 0, 100)}%"></i></div>`;
 
+    /* --- Kosten teilen ------------------------------------------------------- */
+    const personName = (t, id) => (t.people.find((x) => x.id === id) || { name: '' }).name;
+    const sharing = (t) => t.people.length > 1;
+    const sharedByAll = (t) => t.expenses.some((e) => e.paidBy && !e.split.length);
+    const openExpenses = (t) => t.expenses.filter((e) => !e.paidBy);
+
+    /* Rechnet in der kleinsten Einheit (Cent), damit keine Rundungsreste entstehen */
+    function settle(t) {
+      const digits = new Intl.NumberFormat('de-DE', { style: 'currency', currency: t.homeCurrency }).resolvedOptions().maximumFractionDigits;
+      const unit = 10 ** digits;
+      const rows = new Map(t.people.map((x) => [x.id, { ...x, paid: 0, share: 0, balance: 0 }]));
+      for (const e of t.expenses) {
+        if (!e.paidBy) continue;
+        const cents = Math.round(inHome(t, e) * unit);
+        const among = e.split.length ? t.people.filter((x) => e.split.includes(x.id)) : t.people;
+        const base = Math.floor(cents / among.length);
+        const rest = cents - base * among.length;
+        rows.get(e.paidBy).paid += cents;
+        /* Übrige Cent reihum verteilen, nicht immer auf dieselbe Person */
+        among.forEach((x, i) => { rows.get(x.id).share += base + ((i + cents) % among.length < rest ? 1 : 0); });
+      }
+      for (const r of rows.values()) r.balance = r.paid - r.share;
+      for (const p of t.payments) {
+        const cents = Math.round(p.amount * unit);
+        rows.get(p.from).balance += cents;
+        rows.get(p.to).balance -= cents;
+      }
+      const open = [...rows.values()].map((r) => ({ id: r.id, left: r.balance }));
+      const debts = [];
+      for (;;) {
+        const to = open.reduce((a, b) => (b.left > a.left ? b : a));
+        const from = open.reduce((a, b) => (b.left < a.left ? b : a));
+        const cents = Math.min(to.left, -from.left);
+        if (cents <= 0) break;
+        to.left -= cents;
+        from.left += cents;
+        debts.push({ from: from.id, to: to.id, amount: cents / unit });
+      }
+      return { people: [...rows.values()].map((r) => ({ ...r, paid: r.paid / unit, share: r.share / unit, balance: r.balance / unit })), debts };
+    }
+
+    /* --- Wetter (Open-Meteo, ohne Schlüssel und Anmeldung) -------------------
+       Vorhersagen liegen getrennt von den Reisen in einem eigenen Speicherplatz
+       und dürfen jederzeit verloren gehen. */
+    const FORECAST_DAYS = 16;
+    const HOUR = 36e5;
+    const placeKey = (name) => name.trim().toLowerCase();
+    const weather = (() => {
+      const empty = { places: {}, forecasts: {} };
+      try {
+        const saved = obj(JSON.parse(localStorage.getItem(WEATHER_KEY)));
+        return { places: { ...obj(saved.places) }, forecasts: { ...obj(saved.forecasts) } };
+      } catch { return empty; }
+    })();
+    const weatherBusy = new Set();
+    const weatherFailed = {};
+
+    /* [WMO-Codes, Icon, Beschreibung] */
+    const WEATHER_CODES = [
+      [[0], 'sun', 'Klar'], [[1], 'sun', 'Überwiegend klar'], [[2], 'cloud-sun', 'Teils bewölkt'], [[3], 'cloud', 'Bedeckt'],
+      [[45, 48], 'cloud-fog', 'Nebel'], [[51, 53, 55], 'cloud-drizzle', 'Nieselregen'], [[56, 57, 66, 67], 'cloud-rain', 'Gefrierender Regen'],
+      [[61], 'cloud-rain', 'Leichter Regen'], [[63], 'cloud-rain', 'Regen'], [[65], 'cloud-rain', 'Starker Regen'],
+      [[71], 'cloud-snow', 'Leichter Schneefall'], [[73, 77], 'cloud-snow', 'Schneefall'], [[75], 'cloud-snow', 'Starker Schneefall'],
+      [[80, 81], 'cloud-rain', 'Regenschauer'], [[82], 'cloud-rain', 'Heftige Regenschauer'], [[85, 86], 'cloud-snow', 'Schneeschauer'],
+      [[95, 96, 97, 99], 'cloud-lightning', 'Gewitter']
+    ];
+    const weatherLook = (code) => WEATHER_CODES.find(([codes]) => codes.includes(code)) || [[], 'cloud', 'Wechselhaft'];
+
+    function saveWeather() {
+      for (const [k, f] of Object.entries(weather.forecasts)) if (!(Date.now() - f.at < 20 * 24 * HOUR)) delete weather.forecasts[k];
+      try { localStorage.setItem(WEATHER_KEY, JSON.stringify(weather)); } catch { /* gilt dann nur bis zum Schließen */ }
+    }
+
+    async function getJson(url) {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), 12000);
+      try {
+        const res = await fetch(url, { signal: stop.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.json();
+      } finally { clearTimeout(timer); }
+    }
+
+    /* Sucht „Lissabon, Portugal“. Klappt das mit Zusatz nicht, wird nur nach „Lissabon“
+       gesucht und der Treffer genommen, dessen Land oder Region zum Zusatz passt. Bei gleichnamigen
+       Orten hilft die Zeitzone der Reise („Bali“ gibt es auch in Indien). */
+    async function findPlace(name, timezone) {
+      const search = async (q) => list(obj(await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=10&language=de&format=json`)).results)
+        .filter((x) => typeof x.latitude === 'number' && typeof x.longitude === 'number');
+      let hits = await search(name);
+      const [first, ...extra] = name.split(',').map((x) => x.trim()).filter(Boolean);
+      if (!hits.length && extra.length && first) {
+        hits = await search(first);
+        const wanted = extra.map((x) => x.toLowerCase());
+        const fits = hits.filter((x) => [x.country, x.country_code, x.admin1, x.admin2].some((v) => wanted.includes(text(v).toLowerCase())));
+        if (fits.length) hits = fits;
+      }
+      const hit = (timezone !== deviceTz() && hits.find((x) => x.timezone === timezone)) || hits[0];
+      if (!hit) return { none: true, timezone, at: Date.now() };
+      const label = [...new Set([hit.name, hit.country].map((v) => text(v)).filter(Boolean))].join(', ');
+      return { lat: hit.latitude, lon: hit.longitude, label, wide: /^PCL/.test(text(hit.feature_code)), timezone, at: Date.now() };
+    }
+
+    async function loadForecast(name, timezone) {
+      const key = placeKey(name);
+      if (weatherBusy.has(key) || Date.now() - (weatherFailed[key] || 0) < 6e4) return;
+      let place = weather.places[key];
+      const placeOk = place && place.timezone === timezone && Date.now() - place.at < (place.none ? 24 : 180 * 24) * HOUR;
+      if (placeOk && (place.none || Date.now() - (weather.forecasts[key]?.at || 0) < 3 * HOUR)) return;
+      weatherBusy.add(key);
+      try {
+        if (!placeOk) place = weather.places[key] = await findPlace(name, timezone);
+        if (!place.none) {
+          const daily = obj(obj(await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${place.lat.toFixed(2)}&longitude=${place.lon.toFixed(2)}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=${FORECAST_DAYS}`)).daily);
+          const days = {};
+          (Array.isArray(daily.time) ? daily.time : []).forEach((d, i) => {
+            const [code, max, min, rain] = ['weather_code', 'temperature_2m_max', 'temperature_2m_min', 'precipitation_probability_max'].map((k) => obj(daily[k])[i]);
+            if (isDate(d) && typeof max === 'number' && typeof min === 'number') days[d] = { code, max: Math.round(max), min: Math.round(min), rain: typeof rain === 'number' ? Math.round(rain) : null };
+          });
+          if (!Object.keys(days).length) throw new Error('leer');
+          weather.forecasts[key] = { at: Date.now(), days };
+        }
+        delete weatherFailed[key];
+        saveWeather();
+      } catch {
+        weatherFailed[key] = Date.now();
+      }
+      weatherBusy.delete(key);
+      paintWeather();
+    }
+
+    const weatherPlaces = (t) => searchPlaces(t.weatherPlace || t.destination).slice(0, 6);
+    const dayWeather = (name, d) => { const f = weather.forecasts[placeKey(name)]; return f && f.days[d] ? { name, ...f.days[d] } : null; };
+    /* Bei mehreren Städten entscheidet die Unterkunft des Tages. Ist sie unklar, gelten alle Städte. */
+    function placesOn(t, d) {
+      const places = weatherPlaces(t);
+      if (places.length < 2) return places;
+      const stay = t.bookings.filter((b) => b.type === 'stay' && b.start && b.start.slice(0, 10) <= d && d <= (b.end || b.start).slice(0, 10))
+        .sort((a, b) => b.start.localeCompare(a.start))[0];
+      const where = stay ? `${stay.address} ${stay.title}`.toLowerCase() : '';
+      const hits = places.filter((p) => where.includes(placeKey(p.split(',')[0])));
+      return hits.length ? hits : places;
+    }
+    const requestWeather = (t) => { if (phase(t) !== 'past') weatherPlaces(t).forEach((name) => loadForecast(name, t.timezone)); };
+
+    function weatherTile(w, d) {
+      const [, name, label] = weatherLook(w.code);
+      return html`<li title="${label}">
+        <span class="muted">${d === today() ? 'Heute' : fmt(d, { weekday: 'short' })}</span><span class="small num">${fmt(d, { day: 'numeric', month: 'numeric' })}</span>
+        ${icon(name)}<span class="sr">${label},</span>
+        <span class="num"><span class="sr">höchstens </span><b>${w.max}°</b> <span class="muted"><span class="sr">mindestens </span>${w.min}°</span></span>
+        <span class="muted small num rain">${w.rain === null ? '' : html`<span class="sr">Regenrisiko </span>${icon('umbrella')}${w.rain} %`}</span></li>`;
+    }
+
+    const weatherCredit = html`<p class="muted small credit">Wetterdaten: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>), Orte: GeoNames. Dafür wird nur der Ort abgefragt, deine Reisedaten bleiben auf dem Gerät.</p>`;
+
+    function weatherSection(t) {
+      const places = weatherPlaces(t);
+      const tripIn = tripDays(t).filter((d) => d >= today());
+      const last = addDays(today(), FORECAST_DAYS - 1);
+      const soon = t.start <= last;
+      const blocks = places.map((name) => {
+        const key = placeKey(name);
+        const place = weather.places[key];
+        const forecast = weather.forecasts[key];
+        const head = html`<h3>${place?.label || name}</h3>`;
+        if (place?.none) return html`${head}<p class="muted">Diesen Ort kennt der Wetterdienst nicht. Gib über „Ort ändern“ eine Stadt in der Nähe an.</p>`;
+        const known = forecast ? Object.keys(forecast.days).filter((d) => d >= today()).sort() : [];
+        const inTrip = known.filter((d) => tripIn.includes(d) && placesOn(t, d).includes(name));
+        if (!known.length) {
+          return html`${head}<p class="muted">${weatherBusy.has(key) ? 'Vorhersage wird geladen …' : navigator.onLine ? 'Der Wetterdienst ist gerade nicht erreichbar. Versuche es später noch einmal.' : 'Die Vorhersage braucht Internet. Sobald du online bist, erscheint sie hier.'}</p>`;
+        }
+        if (soon && !inTrip.length && places.length > 1) return html`${head}<p class="muted">Für deine Tage hier gibt es noch keine Vorhersage.</p>`;
+        const show = inTrip.length ? inTrip : known.slice(0, 5);
+        const old = Date.now() - forecast.at > 6 * HOUR;
+        return html`${head}
+          ${inTrip.length ? '' : html`<p class="muted small">Zurzeit vor Ort</p>`}
+          <ul class="weather" tabindex="0" aria-label="Wetter ${place?.label || name}">${show.map((d) => weatherTile(forecast.days[d], d))}</ul>
+          ${old ? html`<p class="muted small">Stand: ${new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(forecast.at)} Uhr</p>` : ''}
+          ${place?.wide ? html`<p class="muted small">Für ein ganzes Land ist das ungenau. Gib über „Ort ändern“ besser eine Stadt an.</p>` : ''}`;
+      });
+      return html`
+        ${soon ? '' : html`<p class="muted">Die Vorhersage für deine Reisetage erscheint ab dem ${fmtDate(addDays(t.start, 1 - FORECAST_DAYS))}.</p>`}
+        ${blocks.map((b) => html`<div class="weather-place">${b}</div>`)}
+        ${weatherCredit}`;
+    }
+
+    function weatherLine(t, d) {
+      if (d < today()) return '';
+      const several = weatherPlaces(t).length > 1;
+      return html`${placesOn(t, d).map((name) => dayWeather(name, d)).filter(Boolean).map((w) => {
+        const [, symbol, label] = weatherLook(w.code);
+        return html`<p class="day-weather num" title="${label}">${icon(symbol)}<span><span class="sr">${label}, </span>${several ? `${w.name.split(',')[0]} ` : ''}<b>${w.max}°</b> / ${w.min}°${w.rain === null ? '' : ` · Regen ${w.rain} %`}</span></p>`;
+      })}`;
+    }
+
+    /* Füllt nur die Wetterflächen, damit nachgeladene Daten keine Eingabe stören */
+    function paintWeather() {
+      const { trip } = route();
+      if (!trip) return;
+      const box = $('#weather');
+      if (box) box.innerHTML = weatherSection(trip);
+      document.querySelectorAll('[data-weather-day]').forEach((el) => { el.innerHTML = weatherLine(trip, el.dataset.weatherDay); });
+      const credit = $('#weather-credit');
+      if (credit) credit.innerHTML = $('.day-weather') ? weatherCredit : '';
+    }
+
     /* --- Navigation über die Adresse (#/reise/<id>/<tab>) ------------------- */
     function route() {
       const [, kind, id, tab] = location.hash.split('/');
@@ -600,6 +843,10 @@ if (typeof window === 'undefined') {
         if (el && el !== document.activeElement) el.focus({ preventScroll: true });
       }
       tick();
+      if (trip && (tab === 'uebersicht' || tab === 'tagesplan')) {
+        requestWeather(trip);
+        paintWeather();
+      }
     }
 
     function viewHome() {
@@ -713,6 +960,10 @@ if (typeof window === 'undefined') {
             <p class="muted small">Zeitzone ${t.timezone.replace(/_/g, ' ')} · Währung ${curName(t.currency)}</p>
           </div>
         </section>
+        ${phase(t) === 'past' ? '' : html`<section class="section panel">
+          <div class="section-head"><h2>Wetter</h2><button class="btn" id="weather-place" data-action="weather-place">${icon('map-pin')} Ort ändern</button></div>
+          <div id="weather"></div>
+        </section>`}
         ${group('Flüge & Transport', moves, 'flight', 'Buchung', 'Noch keine Flüge, Züge oder Mietwagen eingetragen.')}
         ${group('Unterkünfte', stays, 'stay', 'Unterkunft', 'Noch keine Unterkunft eingetragen.')}`;
     }
@@ -769,12 +1020,13 @@ if (typeof window === 'undefined') {
           return html`
             <section class="day" id="tag-${d}">
               <div class="day-head">
-                <div><h2>${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p>Tag ${i + 1}${d === today() ? ' · Heute' : ''}</p></div>
+                <div><h2>${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p>Tag ${i + 1}${d === today() ? ' · Heute' : ''}</p><div data-weather-day="${d}"></div></div>
                 <button class="btn" id="add-${d}" data-action="activity-new" data-date="${d}" aria-label="Aktivität am ${fmt(d, { day: 'numeric', month: 'long' })} hinzufügen">${icon('plus')} Aktivität</button>
               </div>
               ${items.length ? html`<ul class="list">${items.map((a) => activityRow(a))}</ul>` : html`<p class="day-empty">Noch nichts geplant</p>`}
             </section>`;
-        })}`;
+        })}
+        <div id="weather-credit"></div>`;
     }
 
     const checkbox = (id, checked, action, label) => html`<span class="check"><input type="checkbox" id="${id}" data-change="${action}"${checked ? new Safe(' checked') : ''}${label ? html` aria-label="${label}"` : ''}>${icon('check')}</span>`;
@@ -865,13 +1117,47 @@ if (typeof window === 'undefined') {
             <button class="btn" id="budget-edit" data-action="budget-edit">${icon('pencil')} Budget & Währung ändern</button>
           </section>
         </div>
+        ${splitSection(t)}
         <section class="section"><div class="section-head"><h2>Ausgaben</h2></div>
           ${items.length ? html`<ul class="list expenses">${items.map((e) => html`
             <li>
-              <div class="list-body"><h3>${e.title}</h3><p>${e.category} · ${fmtDate(e.date)}</p></div>
+              <div class="list-body"><h3>${e.title}</h3><p>${e.category} · ${fmtDate(e.date)}</p>${sharing(t) ? html`<p>${payerInfo(t, e)}</p>` : ''}</div>
               <div class="amount">${money(inHome(t, e), t.homeCurrency)}${e.local && foreign ? html`<span>${money(e.amount, t.currency)}</span>` : ''}</div>
               <button class="icon-btn" id="e-${e.id}" data-action="expense-edit" data-id="${e.id}" aria-label="${e.title} bearbeiten">${icon('pencil')}</button>
             </li>`)}</ul>` : html`<p class="empty">Noch keine Ausgaben erfasst.</p>`}
+        </section>`;
+    }
+
+    const payerInfo = (t, e) => (e.paidBy
+      ? `Bezahlt von ${personName(t, e.paidBy)}, ${e.split.length ? `für ${e.split.map((id) => personName(t, id)).join(', ')}` : 'für alle'}`
+      : 'Zahler noch offen');
+
+    function splitSection(t) {
+      const { people, debts } = sharing(t) ? settle(t) : { people: t.people, debts: [] };
+      const open = openExpenses(t).length;
+      const home = (n) => money(n, t.homeCurrency);
+      return html`
+        <section class="section panel split">
+          <h2>Kosten teilen</h2>
+          ${sharing(t) ? '' : html`<p class="muted">Reist du mit anderen? Trage alle Mitreisenden ein, auch dich selbst. Dann rechnet die App aus, wer wem wie viel schuldet.</p>`}
+          ${sharing(t) ? html`
+            ${debts.length ? html`<ul class="debts">${debts.map((d) => html`
+              <li><p><b>${personName(t, d.from)}</b> ${icon('arrow-right')}<span class="sr">zahlt an</span> <b>${personName(t, d.to)}</b></p><b class="num debt-sum">${home(d.amount)}</b>
+                <button class="btn" data-action="debt-paid" data-from="${d.from}" data-to="${d.to}" data-amount="${d.amount}" aria-label="${personName(t, d.from)} an ${personName(t, d.to)}, ${home(d.amount)}: als beglichen eintragen">${icon('check')} Beglichen</button></li>`)}</ul>`
+              : html`<p class="muted">${t.expenses.some((e) => e.paidBy) ? 'Alles ausgeglichen, niemand schuldet etwas.' : 'Gib bei deinen Ausgaben an, wer bezahlt hat. Dann erscheint hier die Abrechnung.'}</p>`}
+            ${open ? html`<div class="payer-open"><p class="muted">${open === 1 ? 'Bei 1 Ausgabe fehlt' : `Bei ${open} Ausgaben fehlt`} noch, wer bezahlt hat. ${open === 1 ? 'Sie zählt' : 'Sie zählen'} hier nicht mit.</p><button class="btn" id="payer-fill" data-action="payer-fill">Zahler nachtragen</button></div>` : ''}` : ''}
+          <h3>Mitreisende</h3>
+          <ul class="people">${people.map((x) => html`
+            <li><div><b>${x.name}</b>${sharing(t) ? html`<p class="muted small num">Bezahlt ${home(x.paid)} · Anteil ${home(x.share)}</p>` : ''}</div>
+              ${sharing(t) ? html`<span class="num${x.balance < 0 ? ' over-text' : ''}">${x.balance > 0 ? '+' : ''}${home(x.balance)}</span>` : ''}
+              <button class="icon-btn" id="pe-${x.id}" data-action="person-edit" data-id="${x.id}" aria-label="${x.name} bearbeiten">${icon('pencil')}</button></li>`)}</ul>
+          <form class="pack-add" data-submit="person-add">
+            <input id="person-new" name="name" maxlength="60" placeholder="Name hinzufügen" aria-label="Name der mitreisenden Person" autocomplete="off" enterkeyhint="done">
+            <button class="icon-btn" aria-label="Person hinzufügen">${icon('plus')}</button>
+          </form>
+          ${t.payments.length ? html`<h3>Beglichen</h3><ul class="people">${t.payments.map((x) => html`
+            <li><div>${personName(t, x.from)} an ${personName(t, x.to)}<p class="muted small">${fmtDate(x.date)}</p></div><span class="num">${home(x.amount)}</span>
+              <button class="icon-btn" data-action="payment-delete" data-id="${x.id}" aria-label="Zahlung von ${personName(t, x.from)} an ${personName(t, x.to)} entfernen">${icon('x')}</button></li>`)}</ul>` : ''}
         </section>`;
     }
 
@@ -1394,7 +1680,8 @@ ${JSON.stringify([example], null, 2)}`;
 
     function expenseForm(t, e) {
       const foreign = t.currency !== t.homeCurrency;
-      const v = e || { title: '', amount: '', local: foreign && phase(t) === 'now', category: 'Essen & Trinken', date: today() };
+      const latest = t.expenses.at(-1);
+      const v = e || { paidBy: latest ? latest.paidBy : '', split: [], title: '', amount: '', local: foreign && phase(t) === 'now', category: 'Essen & Trinken', date: today() };
       openDialog({
         title: e ? 'Ausgabe bearbeiten' : 'Neue Ausgabe',
         submit: 'Speichern',
@@ -1404,6 +1691,9 @@ ${JSON.stringify([example], null, 2)}`;
           ${foreign ? select('Währung', 'cur', [option('home', t.homeCurrency, v.local ? 'local' : 'home'), option('local', t.currency, v.local ? 'local' : 'home')], { half: true }) : ''}
           ${select('Kategorie', 'category', EXPENSE_CATS.map((c) => option(c, c, v.category)), { half: true })}
           ${field('Datum', 'date', v.date, { type: 'date', half: true })}
+          ${sharing(t) ? html`
+            ${select('Bezahlt von', 'paidBy', [option('', 'Keine Angabe', v.paidBy), ...t.people.map((x) => option(x.id, x.name, v.paidBy))])}
+            <fieldset class="split-for"><legend>Aufteilen auf</legend>${t.people.map((x) => html`<label class="tick"><input type="checkbox" name="for-${x.id}"${!v.split.length || v.split.includes(x.id) ? new Safe(' checked') : ''}><span>${x.name}</span></label>`)}</fieldset>` : ''}
         </div>`,
         onSubmit(f) {
           if (!f.title) return ['Bitte gib an, wofür du bezahlt hast.', 'title'];
@@ -1411,11 +1701,63 @@ ${JSON.stringify([example], null, 2)}`;
           if (!(amount > 0)) return ['Bitte gib einen Betrag größer als 0 ein.', 'amount'];
           if (!isDate(f.date)) return ['Bitte wähle ein Datum.', 'date'];
           const data = { title: f.title, amount, local: foreign ? f.cur === 'local' : (e ? e.local : false), category: f.category, date: f.date };
+          if (sharing(t)) {
+            const split = t.people.filter((x) => f['for-' + x.id]).map((x) => x.id);
+            if (!split.length) return ['Bitte wähle mindestens eine Person zum Aufteilen.', 'for-' + t.people[0].id];
+            Object.assign(data, { paidBy: f.paidBy, split: split.length === t.people.length ? [] : split });
+          } else if (!e) Object.assign(data, { paidBy: '', split: [] });
           if (e) Object.assign(e, data); else t.expenses.push({ id: uid(), ...data });
           closeDialog();
           commit();
         },
         onDelete: e && (() => removeWithUndo('Ausgabe gelöscht', () => { t.expenses = t.expenses.filter((x) => x !== e); }))
+      });
+    }
+
+    function personForm(t, x) {
+      openDialog({
+        title: 'Person bearbeiten',
+        submit: 'Speichern',
+        body: html`<div class="fields">${field('Name', 'name', x.name, { maxlength: 60 })}</div>`,
+        onSubmit(f) {
+          if (!f.name) return ['Bitte gib einen Namen ein.', 'name'];
+          x.name = f.name;
+          closeDialog();
+          commit();
+        },
+        onDelete() {
+          /* Wer namentlich in Einträgen steht, darf nicht verschwinden */
+          const used = t.expenses.some((e) => e.paidBy === x.id || e.split.includes(x.id)) || t.payments.some((p) => p.from === x.id || p.to === x.id);
+          if (used) { toast(`${x.name} steht noch in Ausgaben oder Zahlungen. Ändere zuerst diese Einträge.`); return; }
+          removeWithUndo(`${x.name} entfernt${sharedByAll(t) ? '. Ausgaben für alle wurden neu aufgeteilt.' : ''}`, () => { t.people = t.people.filter((y) => y !== x); });
+        }
+      });
+    }
+
+    function payerForm(t) {
+      const count = openExpenses(t).length;
+      openDialog({
+        title: 'Zahler nachtragen',
+        submit: 'Eintragen',
+        body: html`<p>Gilt für ${count === 1 ? 'die 1 Ausgabe' : `alle ${count} Ausgaben`} ohne Zahler. Einzelne kannst du danach mit dem Stift ändern.</p>
+          <div class="fields choice">${select('Bezahlt von', 'paidBy', t.people.map((x) => option(x.id, x.name, '')))}</div>`,
+        onSubmit(f) {
+          closeDialog();
+          removeWithUndo('Zahler eingetragen', () => openExpenses(t).forEach((e) => { e.paidBy = f.paidBy; }));
+        }
+      });
+    }
+
+    function weatherPlaceForm(t) {
+      openDialog({
+        title: 'Ort für das Wetter',
+        submit: 'Speichern',
+        body: html`<div class="fields">${field('Stadt', 'place', t.weatherPlace || t.destination, { hint: 'Bei Verwechslung das Land ergänzen, z. B. „Valencia, Spanien“. Mehrere Städte mit & trennen. Leer lassen, um das Reiseziel zu nehmen.' })}</div>`,
+        onSubmit(f) {
+          t.weatherPlace = f.place === t.destination ? '' : f.place;
+          closeDialog();
+          commit();
+        }
       });
     }
 
@@ -1549,7 +1891,7 @@ ${JSON.stringify([example], null, 2)}`;
           <p>Schicke die Datei an Freunde oder auf dein anderes Gerät. Dort öffnet man den Reiseplaner und tippt oben auf das Archiv-Symbol und „Datei auswählen“.</p>
           <div class="choice">
             <label class="tick"><input type="checkbox" name="codes" checked><span>Buchungscodes mitschicken<br><span class="muted small">Für Freunde besser ausschalten. Mit Code und Nachname lassen sich viele Buchungen ändern.</span></span></label>
-            <label class="tick"><input type="checkbox" name="expenses" checked><span>Budget und Ausgaben mitschicken</span></label>
+            <label class="tick"><input type="checkbox" name="expenses" checked><span>Budget, Ausgaben und Mitreisende mitschicken</span></label>
             <label class="tick"><input type="checkbox" name="personal" checked><span>Policennummer und Dokumenten-Links mitschicken<br><span class="muted small">Für Freunde besser ausschalten, wenn darin persönliche Daten stehen.</span></span></label>
           </div>
           ${shareButtons('trip')}`
@@ -1561,7 +1903,7 @@ ${JSON.stringify([example], null, 2)}`;
       const t = structuredClone(state.trips.find((x) => x.id === dialog.dataset.trip));
       const form = $('form', dialog);
       if (!form.elements.codes.checked) { t.bookings.forEach((b) => { b.code = ''; }); t.transfer.code = ''; }
-      if (!form.elements.expenses.checked) { t.expenses = []; t.budget = 0; }
+      if (!form.elements.expenses.checked) { t.expenses = []; t.people = []; t.payments = []; t.budget = 0; }
       if (!form.elements.personal.checked) { t.docs = []; t.emergency.policy = ''; }
       return exportData([t], 'trip');
     }
@@ -1665,6 +2007,11 @@ ${JSON.stringify([example], null, 2)}`;
       'expense-new': (_, t) => expenseForm(t),
       'expense-edit': (el, t) => expenseForm(t, byId(t.expenses, el.dataset.id)),
       'budget-edit': (_, t) => budgetForm(t),
+      'person-edit': (el, t) => personForm(t, byId(t.people, el.dataset.id)),
+      'payer-fill': (_, t) => payerForm(t),
+      'debt-paid': (el, t) => removeWithUndo('Als beglichen eingetragen', () => t.payments.push({ id: uid(), from: el.dataset.from, to: el.dataset.to, amount: Number(el.dataset.amount), date: today() })),
+      'payment-delete': (el, t) => removeWithUndo('Zahlung entfernt', () => { t.payments = t.payments.filter((x) => x.id !== el.dataset.id); }),
+      'weather-place': (_, t) => weatherPlaceForm(t),
       taxi: (_, t) => taxiCard(t),
       'take-flight'(el, t) {
         const b = byId(t.bookings, el.dataset.id);
@@ -1732,6 +2079,13 @@ ${JSON.stringify([example], null, 2)}`;
         t.checklist.push({ id: uid(), name: data.name, done: false });
         commit();
         $('#check-new').focus();
+      } else if (form.dataset.submit === 'person-add' && data.name) {
+        if (t.people.some((x) => x.name.toLowerCase() === data.name.toLowerCase())) { toast(`${data.name} ist schon eingetragen.`); return; }
+        if (t.people.length >= 30) { toast('Mehr als 30 Personen sind nicht möglich.'); return; }
+        const resplit = sharing(t) && sharedByAll(t);
+        t.people.push({ id: uid(), name: data.name });
+        if (commit() && resplit) toast(`${data.name} hinzugefügt. Ausgaben für alle wurden neu aufgeteilt.`);
+        $('#person-new').focus();
       } else if (form.dataset.submit === 'tips-import') {
         importTips(t, data.json);
       } else if (form.dataset.submit === 'rate') {
@@ -1804,7 +2158,10 @@ ${JSON.stringify([example], null, 2)}`;
       load();
       render();
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+    /* Vorhersage nachladen, sobald das Netz wieder da ist oder die App erneut geöffnet wird */
+    const refreshWeather = () => { if (route().trip && $('#weather, [data-weather-day]')) requestWeather(route().trip); };
+    window.addEventListener('online', () => { Object.keys(weatherFailed).forEach((k) => delete weatherFailed[k]); refreshWeather(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); refreshWeather(); } });
 
     load();
     render();

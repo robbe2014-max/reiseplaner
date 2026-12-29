@@ -326,6 +326,35 @@ a.stat:focus-visible { outline-offset: -3px; }
 .amount span { display: block; font-size: .8125rem; font-weight: 400; color: var(--muted); }
 .expenses > li { padding-left: 16px; }
 
+/* Kosten teilen */
+.split h3 { margin: 22px 0 6px; }
+.split h2 + p, .split h2 + .debts { margin-top: 8px; }
+.debts li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.debts p { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.debts p .icon { width: 18px; height: 18px; margin: 0 4px; vertical-align: -4px; color: var(--muted); }
+.debt-sum { font-size: 1.125rem; }
+.payer-open { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 14px; }
+.payer-open p { flex: 1 1 240px; }
+.people li { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 0; }
+.people li + li { border-top: 1px solid var(--line); }
+.people li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.people li > span { flex: none; font-weight: 600; }
+.split .pack-add { padding: 8px 0 0; }
+.split-for { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 14px; }
+.split-for legend { margin-bottom: 6px; font-size: .9375rem; font-weight: 600; }
+.split-for .tick { grid-column: auto; min-height: 44px; align-items: center; overflow-wrap: anywhere; }
+
+/* Wetter */
+.weather-place + .weather-place { margin-top: 18px; }
+.weather { display: flex; gap: 8px; margin: 8px 0; padding-bottom: 6px; overflow-x: auto; scrollbar-width: thin; }
+.weather li { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; min-width: 76px; padding: 10px 8px; border-radius: var(--radius-s); background: var(--surface-2); line-height: 1.35; white-space: nowrap; }
+.weather li > .icon { width: 28px; height: 28px; margin: 8px 0; color: var(--accent); }
+.rain { display: flex; align-items: center; gap: 4px; min-height: 20px; }
+.rain .icon { width: 14px; height: 14px; }
+.credit { margin-top: 14px; }
+.day-head .day-weather { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
+.day-weather .icon { margin-top: 1px; color: var(--accent); }
+
 /* --- Anreise & Notfall --------------------------------------------------- */
 
 .calls { margin-bottom: 14px; }

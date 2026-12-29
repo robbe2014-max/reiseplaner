@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v10';
+  const CACHE = 'reiseplaner-v11';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -1698,7 +1698,7 @@ if (typeof window === 'undefined') {
     /* --- Must-sees für den Reisezeitraum --------------------------------------------
        Für Städte in MUST_SEES gibt es eine von Hand geprüfte Liste (Stand Dezember 2026), überall sonst
        die am häufigsten verlinkten Wikipedia-Sehenswürdigkeiten der Stadt.
-       when: m = vormittags, e = abends, d = ganzer Tag. days: geöffnete Wochentage (0 = Sonntag). */
+       when: m = vormittags, n = nachmittags, e = abends, d = ganzer Tag. days: geöffnete Wochentage (0 = Sonntag). */
     const MUST_SEES = [{
       match: /bangkok|krung thep/i,
       sights: [
@@ -1707,7 +1707,7 @@ if (typeof window === 'undefined') {
         { name: 'Wat Arun', also: ['tempel der morgenröte', 'temple of dawn'], about: 'Der Tempel der Morgenröte am anderen Flussufer, mit der Fähre ab Tha Tien. Schließt gegen 18 Uhr.', lat: 13.7437, lon: 100.4889 },
         { name: 'Chinatown (Yaowarat)', maps: 'Yaowarat Road', also: ['chinatown', 'yaowarat'], when: 'e', about: 'Garküchen und Leuchtreklamen, richtig los geht es erst nach Einbruch der Dunkelheit.', lat: 13.7406, lon: 100.5095 },
         { name: 'Chatuchak-Wochenendmarkt', maps: 'Chatuchak Weekend Market', also: ['chatuchak', 'jatujak'], days: [6, 0], when: 'm', about: 'Einer der größten Märkte der Welt. Samstag und Sonntag, etwa 9 bis 18 Uhr.', lat: 13.7999, lon: 100.5500 },
-        { name: 'Jim-Thompson-Haus', maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
+        { name: 'Jim-Thompson-Haus', maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], when: 'n', about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
         { name: 'Wat Saket (Goldener Berg)', maps: 'Wat Saket Golden Mount', also: ['wat saket', 'golden mount', 'goldener berg'], about: 'Tempel auf einem Hügel mit Rundblick über die Altstadt. Täglich 7 bis 19 Uhr.', lat: 13.7538, lon: 100.5067 },
         { name: 'Wat Traimit (Goldener Buddha)', maps: 'Wat Traimit', also: ['wat traimit', 'goldener buddha', 'golden buddha'], about: 'Große Buddha-Statue aus massivem Gold am Rand von Chinatown. Täglich 8 bis 17 Uhr.', lat: 13.7377, lon: 100.5137 },
         { name: 'Asiatique The Riverfront', also: ['asiatique'], when: 'e', about: 'Abendlicher Markt mit Restaurants am Fluss. Gratis-Boot ab Sathorn Pier, neben der Station Saphan Taksin.', lat: 13.7045, lon: 100.5031 },
@@ -1742,16 +1742,36 @@ if (typeof window === 'undefined') {
       return title.includes(s.name.toLowerCase()) || (s.also || []).some((x) => title.includes(x));
     });
 
+    /* Welche Tageszeiten wegen An- oder Weiterreise wegfallen. Nach der Ankunft bleiben 4 Stunden für
+       Flughafen und Hotel, vor dem Abflug 3 Stunden plus der letzte Besuch. Ohne eingetragene Zeiten zählt bei
+       kurzen Reisen der Anreisetag ab mittags und der Abreisetag bis mittags, bei längeren bleiben beide frei. */
+    function travelTaken(t, d) {
+      const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+      const trips = t.bookings.filter((b) => BOOKING_TYPES[b.type].route);
+      const at = (key) => trips.map((b) => b[key]).filter((x) => x && x.slice(0, 10) === d).map((x) => minutes(x.slice(11))).sort((a, b) => a - b);
+      const [away, home] = [at('start'), at('end')];
+      const short = diffDays(t.start, t.end) < 5;
+      const cut = (test) => SLOTS.map((x) => test(minutes(x)));
+      if (d === t.start && t.start !== t.end) {
+        if (home.length) return cut((x) => x < home.at(-1) + 240);
+        if (away.length) return cut(() => true);
+        return cut((x) => !short || x < 720);
+      }
+      if (away.length || home.length) {
+        const from = away.length ? away[0] - 330 : -Infinity;
+        const to = home.length && d !== t.end ? home.at(-1) + 240 : Infinity;
+        return cut((x) => x > from && x < to);
+      }
+      return cut((x) => d === t.end && t.start !== t.end && (!short || x > 720));
+    }
+
     /* Verteilt die Sehenswürdigkeiten auf freie Tageszeiten. Was schon im Tagesplan steht, bleibt unberührt. */
     function mustPlan(t, city) {
       const data = mustSights(city);
       if (!data) return null;
       const several = mustCities(t).length > 1;
-      let days = tripDays(t).filter((d) => placesOn(t, d).includes(city));
-      /* An- und Abreisetag bleiben frei, außer die Reise ist sehr kurz */
-      if (days.length > 2) days = days.filter((d) => d !== t.start && d !== t.end);
-      days = days.filter((d) => d >= today()).map((date) => {
-        const taken = SLOTS.map(() => false);
+      const days = tripDays(t).filter((d) => d >= today() && placesOn(t, d).includes(city)).map((date) => {
+        const taken = travelTaken(t, date);
         const busy = [...t.activities.filter((a) => a.date === date).map((a) => a.time), ...bookingEvents(t, date).map((x) => x.time)];
         busy.filter(Boolean).forEach((time) => { taken[time < '12:00' ? 0 : time < '15:00' ? 1 : time < '18:00' ? 2 : 3] = true; });
         busy.filter((time) => !time).forEach(() => { const i = taken.indexOf(false); if (i >= 0) taken[i] = true; });
@@ -1759,7 +1779,7 @@ if (typeof window === 'undefined') {
       });
       const open = data.sights.filter((s) => !plannedAs(t, s));
       const left = new Set(open);
-      const slotsFor = (s) => (s.when === 'm' ? [0] : s.when === 'e' ? [3] : [0, 1, 2]);
+      const slotsFor = (s) => (s.when === 'm' ? [0] : s.when === 'n' ? [1, 2] : s.when === 'e' ? [3] : [0, 1, 2]);
       const slotOn = (day, s) => {
         if (s.days && !s.days.includes(day.weekday)) return -1;
         if (s.when === 'd') return day.taken.some((x, i) => x && i < 3) ? -1 : 0;
@@ -1772,7 +1792,7 @@ if (typeof window === 'undefined') {
         left.delete(s);
       };
       const byDay = open.filter((s) => s.when !== 'e');
-      const perDay = Math.max(2, Math.min(3, Math.ceil(byDay.length / Math.max(1, days.length))));
+      const perDay = Math.max(2, Math.min(3, Math.ceil(byDay.length / Math.max(1, days.filter((d) => d.taken.includes(false)).length))));
       /* Zuerst, was nur an bestimmten Wochentagen geöffnet ist */
       for (const s of open.filter((x) => x.days && x.days.length < 3)) {
         const day = days.filter((d) => slotOn(d, s) >= 0).sort((a, b) => a.items.length - b.items.length)[0];
@@ -1789,7 +1809,8 @@ if (typeof window === 'undefined') {
         }
         if (!day.taken[3] && !day.items.some((x) => x.s.when === 'd')) {
           const near = day.items[0]?.s;
-          const evening = [...left].filter((s) => s.when === 'e').sort((a, b) => (near ? distance(near, a) - distance(near, b) : 0))[0];
+          const evenings = [...left].filter((s) => s.when === 'e');
+          const evening = evenings.find((s) => near && distance(near, s) < 3) || evenings[0];
           if (evening) put(day, evening, 3);
         }
       }
@@ -1824,7 +1845,7 @@ if (typeof window === 'undefined') {
       const link = (s) => html`<a href="${mapsUrl(mustPlace(city, s))}" target="_blank" rel="noopener noreferrer">${s.name}</a>`;
       const add = (s, date) => html`<button class="icon-btn" data-action="must-add" data-name="${s.name}" data-date="${date}" aria-label="${s.name} in den Tagesplan">${icon('calendar-plus')}</button>`;
       return html`${picker}${error}
-        ${count ? html`<p class="muted">${plural(count, 'Vorschlag', 'Vorschläge')} für deine Reise vom ${fmtRange(t.start, t.end)}, auf freie Tageszeiten verteilt. Was du schon geplant hast, bleibt unverändert.</p>
+        ${count ? html`<p class="muted">${plural(count, 'Vorschlag', 'Vorschläge')} für deine Reise vom ${fmtRange(t.start, t.end)}, auf freie Tageszeiten verteilt. Flüge und Züge aus der Übersicht sind berücksichtigt. Was du schon geplant hast, bleibt unverändert.</p>
           <button class="btn primary" id="must-all" data-action="must-all">${icon('calendar-plus')} Alle in den Tagesplan</button>
           <div class="tours must">${plan.days.map((d) => html`<article class="panel"><h3>${fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
             <ul>${d.items.map(({ s, time }) => html`<li><span class="act-time">${time}</span><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s, d.date)}</li>`)}</ul></article>`)}</div>`

@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v13';
+  const CACHE = 'reiseplaner-v14';
   const PICTURES = 'rp-bilder';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
@@ -1834,7 +1834,7 @@ if (typeof window === 'undefined') {
         const ask = (params) => getJson(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&${new URLSearchParams(params)}`);
         const titleOf = (x) => decodeURIComponent(x.url.split('/wiki/')[1]).replace(/_/g, ' ');
         const pages = list(obj((await ask({ titles: mine.map(titleOf).join('|'), prop: 'pageimages', piprop: 'name', pilicense: 'free', pilimit: '50' })).query).pages);
-        const files = new Map(pages.filter((x) => /\.jpe?g$/i.test(text(x.pageimage))).map((x) => [x.title, x.pageimage.replace(/_/g, ' ')]));
+        const files = new Map(pages.filter((x) => /\.jpe?g$/i.test(text(x.pageimage)) && !/(?:^|[_\W])(maps?|karte|plan|logo)(?:[_\W]|\d|$)/i.test(x.pageimage)).map((x) => [x.title, x.pageimage.replace(/_/g, ' ')]));
         if (!files.size) continue;
         const info = list(obj((await ask({ titles: [...new Set(files.values())].map((f) => 'File:' + f).join('|'), prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: '330', iiextmetadatafilter: 'Artist|LicenseShortName' })).query).pages);
         for (const x of mine) {

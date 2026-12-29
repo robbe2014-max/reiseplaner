@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v5';
+  const CACHE = 'reiseplaner-v6';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -62,9 +62,9 @@ if (typeof window === 'undefined') {
   (() => {
     const STORE_KEY = 'reiseplaner.data';
     const THEME_KEY = 'reiseplaner.theme';
-    const DATA_VERSION = 4;
+    const DATA_VERSION = 5;
     const WEATHER_KEY = 'reiseplaner.wetter';
-    const SAFETY_KEY = 'reiseplaner.data.vor-v4';
+    const SAFETY_PREFIX = 'reiseplaner.data.vor-v';
     const MAX_DAYS = 366;
 
     /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
@@ -116,6 +116,7 @@ if (typeof window === 'undefined') {
       'cloud-lightning': '<path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"/><path d="m13 12-3 5h4l-3 5"/>',
       'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
       'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+      'route': '<path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/>',
       'pill': '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7"/><path d="m8.5 8.5 7 7"/>'
     };
 
@@ -365,7 +366,10 @@ if (typeof window === 'undefined') {
           end: isDateTime(b.end) ? b.end : '',
           code: text(b.code, 60),
           address: text(b.address, 300),
-          note: text(b.note, 1000)
+          note: text(b.note, 1000),
+          /* Zeitzonen von Abfahrt und Ankunft, im Kalender-Export gewählt */
+          fromTz: validTz(b.fromTz) ? b.fromTz : '',
+          toTz: validTz(b.toTz) ? b.toTz : ''
         })),
         activities: list(t.activities).filter((a) => isDate(a.date) && text(a.title)).map((a) => ({
           id: safeId(a.id),
@@ -413,7 +417,10 @@ if (typeof window === 'undefined') {
         /* Abweichender Ort für die Vorhersage, sonst gilt das Reiseziel */
         weatherPlace: text(t.weatherPlace),
         transfer: { ...boundGroup('transfer', t.transfer), time: isDateTime(obj(t.transfer).time) ? t.transfer.time : '' },
-        hotel: boundGroup('hotel', t.hotel),
+        /* Bis Version 4 gab es genau ein Hotel (t.hotel), es wird zum ersten Eintrag der Liste.
+           booking verweist auf die Unterkunft, aus der die Karte übernommen wurde. */
+        hotels: (Array.isArray(t.hotels) ? list(t.hotels) : [obj(t.hotel)]).map((h) => ({ id: safeId(h.id), ...boundGroup('hotel', h), booking: text(h.booking, 40) }))
+          .filter((h) => h.name || h.address || h.localAddress || h.phone),
         emergency: boundGroup('emergency', t.emergency),
         docs: list(t.docs).filter((d) => webUrl(d.url)).map((d) => ({ id: safeId(d.id), title: text(d.title) || 'Dokument', url: webUrl(d.url) })),
         /* Reisen aus der ersten Version kennen die Checkliste noch nicht und bekommen die Vorlage */
@@ -423,6 +430,8 @@ if (typeof window === 'undefined') {
 
     let state = { version: DATA_VERSION, trips: [] };
     let storageProblem = '';
+    /* true, wenn die Daten aus einer neueren App-Version stammen: dann nichts überschreiben */
+    let readOnly = false;
 
     function load() {
       let raw;
@@ -441,7 +450,9 @@ if (typeof window === 'undefined') {
       try {
         const data = JSON.parse(raw);
         state.trips = list(data.trips).map(normalizeTrip).filter(Boolean);
-        keepSafetyCopy(raw, data.version);
+        readOnly = data.version > DATA_VERSION;
+        if (readOnly) storageProblem = 'Hier läuft noch eine ältere Version der App. Bitte lade die Seite neu. Bis dahin wird nichts gespeichert, damit keine Daten verloren gehen.';
+        else keepSafetyCopy(raw, data.version);
       } catch {
         /* Beschädigte Daten nie stillschweigend überschreiben */
         try { localStorage.setItem(STORE_KEY + '.beschaedigt', raw); } catch { /* kein Platz */ }
@@ -450,16 +461,19 @@ if (typeof window === 'undefined') {
       }
     }
 
-    /* Vor der Umstellung auf Datenversion 4 den alten Stand unverändert aufheben (60 Tage) */
+    /* Vor jeder Umstellung des Datenformats den alten Stand unverändert aufheben (60 Tage) */
     function keepSafetyCopy(raw, version) {
       try {
-        const old = JSON.parse(localStorage.getItem(SAFETY_KEY));
-        if (!old && !(version >= 4)) localStorage.setItem(SAFETY_KEY, JSON.stringify({ at: Date.now(), raw }));
-        else if (old && Date.now() - old.at > 60 * 864e5) localStorage.removeItem(SAFETY_KEY);
+        const key = SAFETY_PREFIX + DATA_VERSION;
+        if (!(version >= DATA_VERSION) && localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({ at: Date.now(), raw }));
+        for (const k of Object.keys(localStorage)) {
+          if (k.startsWith(SAFETY_PREFIX) && Date.now() - JSON.parse(localStorage.getItem(k)).at > 60 * 864e5) localStorage.removeItem(k);
+        }
       } catch { /* kein Platz: die Reisen selbst bleiben unberührt */ }
     }
 
     function save() {
+      if (readOnly) { toast('Nicht gespeichert. Bitte lade die App neu.'); return false; }
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(state));
         return true;
@@ -514,7 +528,10 @@ if (typeof window === 'undefined') {
         ],
         people: [{ id: ich, name: 'Alex' }, { id: mia, name: 'Mia' }],
         transfer: { airport: 'HND', terminal: 'Terminal 3', time: d(1) + 'T09:55', provider: 'Flughafenbus (Beispiel)', code: 'BUS-DEMO', note: 'Treffpunkt: Ankunftshalle, Bussteig 6. Tickets am Schalter gegenüber vom Ausgang.' },
-        hotel: { name: 'Beispielhotel Asakusa', address: 'Asakusa, Taito, Tokio', localAddress: '東京都台東区浅草' },
+        hotels: [
+          { name: 'Beispielhotel Asakusa', address: 'Asakusa, Taito, Tokio', localAddress: '東京都台東区浅草' },
+          { name: 'Beispiel-Ryokan Gion', address: 'Gion, Kyoto', localAddress: '京都府京都市東山区祇園町' }
+        ],
         emergency: { number: '110 / 119', policy: 'DEMO-000000' },
         tips: [
           { name: 'Tokyo Metropolitan Government Building', category: 'view', place: 'Shinjuku, Tokio', note: 'Aussichtsplattform mit Blick über die Stadt' },
@@ -568,6 +585,35 @@ if (typeof window === 'undefined') {
       const parts = v.match(/\d+/g) || [];
       return !v.includes('+') && parts.length > 1 && parts.every((x) => /^([1-9]\d{1,3}|000)$/.test(x)) ? parts : [dial(v)].filter(Boolean);
     };
+
+    /* Unterkunft aus den Buchungen, die zu einer Taxi-Karte gehört */
+    const stayOf = (t, h) => {
+      const stays = t.bookings.filter((b) => b.type === 'stay');
+      return stays.find((b) => b.id === h.booking) || stays.find((b) => b.address && b.address === h.address) || null;
+    };
+    const sortedHotels = (t) => t.hotels.map((h) => [h, stayOf(t, h)?.start || '9']).sort((a, b) => a[1].localeCompare(b[1])).map(([h]) => h);
+    const isStayOn = (b, d) => !!b && b.start !== '' && b.start.slice(0, 10) <= d && d <= (b.end || b.start).slice(0, 10);
+    const hasTaxi = (h) => !!(h.localAddress || h.address);
+
+    /* Tagesroute: morgens am Hotel los, dann alle Aktivitäten mit Ort. Google Maps erlaubt auf dem Handy
+       nur drei Zwischenstopps, längere Tage werden deshalb in aneinander anschließende Routen geteilt. */
+    function dayRoutes(t, d) {
+      const hotel = t.bookings.filter((b) => b.type === 'stay' && b.address && isStayOn(b, d) && b.start.slice(0, 10) < d).sort((a, b) => a.start.localeCompare(b.start))[0];
+      const places = t.activities.filter((a) => a.date === d && a.place).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')).map((a) => a.place);
+      if (!places.length) return [];
+      const stops = [hotel?.address, ...places].filter((p, i, all) => p && p !== all[i - 1]);
+      const max = window.matchMedia('(pointer: coarse)').matches ? 5 : 11;
+      const url = (part) => 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(part[0]) + '&destination=' + encodeURIComponent(part.at(-1)) +
+        (part.length > 2 ? '&waypoints=' + encodeURIComponent(part.slice(1, -1).map((p) => p.replace(/\|/g, ' ')).join('|')) : '');
+      const urls = [];
+      for (let i = 0; i < stops.length - 1;) {
+        let n = 2;
+        while (n < max && i + n < stops.length && url(stops.slice(i, i + n + 1)).length <= 2000) n++;
+        urls.push(url(stops.slice(i, i + n)));
+        i += n - 1;
+      }
+      return urls;
+    }
 
     /* Höhenlinien wie auf einer Wanderkarte, für jede Reise ein eigenes Muster */
     function contours(t) {
@@ -729,7 +775,7 @@ if (typeof window === 'undefined') {
     function placesOn(t, d) {
       const places = weatherPlaces(t);
       if (places.length < 2) return places;
-      const stay = t.bookings.filter((b) => b.type === 'stay' && b.start && b.start.slice(0, 10) <= d && d <= (b.end || b.start).slice(0, 10))
+      const stay = t.bookings.filter((b) => b.type === 'stay' && isStayOn(b, d))
         .sort((a, b) => b.start.localeCompare(a.start))[0];
       const where = stay ? `${stay.address} ${stay.title}`.toLowerCase() : '';
       const hits = places.filter((p) => where.includes(placeKey(p.split(',')[0])));
@@ -751,8 +797,8 @@ if (typeof window === 'undefined') {
     function weatherSection(t) {
       const places = weatherPlaces(t);
       const tripIn = tripDays(t).filter((d) => d >= today());
-      const last = addDays(today(), FORECAST_DAYS - 1);
-      const soon = t.start <= last;
+      /* Der letzte Tag der Vorhersage ist oft noch leer */
+      const soon = t.start <= addDays(today(), FORECAST_DAYS - 2);
       const blocks = places.map((name) => {
         const key = placeKey(name);
         const place = weather.places[key];
@@ -774,7 +820,7 @@ if (typeof window === 'undefined') {
           ${place?.wide ? html`<p class="muted small">Für ein ganzes Land ist das ungenau. Gib über „Ort ändern“ besser eine Stadt an.</p>` : ''}`;
       });
       return html`
-        ${soon ? '' : html`<p class="muted">Die Vorhersage für deine Reisetage erscheint ab dem ${fmtDate(addDays(t.start, 1 - FORECAST_DAYS))}.</p>`}
+        ${soon ? '' : html`<p class="muted">Die Vorhersage für deine Reisetage erscheint ab dem ${fmtDate(addDays(t.start, 2 - FORECAST_DAYS))}.</p>`}
         ${blocks.map((b) => html`<div class="weather-place">${b}</div>`)}
         ${weatherCredit}`;
     }
@@ -1005,7 +1051,8 @@ if (typeof window === 'undefined') {
       return html`
         <div class="page-head">
           <h1>Tagesplan</h1>
-          <p class="muted">${t.activities.length ? `${done} von ${t.activities.length} erledigt` : plural(days.length, 'Tag', 'Tage')}</p>
+          <div class="row head-side"><p class="muted">${t.activities.length ? `${done} von ${t.activities.length} erledigt` : plural(days.length, 'Tag', 'Tage')}</p>
+            <button class="btn" id="calendar" data-action="calendar">${icon('calendar-plus')} In Kalender</button></div>
         </div>
         <div class="day-strip" role="group" aria-label="Zu einem Tag springen">
           ${days.map((d) => html`<button class="day-chip${d === today() ? ' today' : ''}" data-action="day-jump" data-date="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"><span>${fmt(d, { weekday: 'short' })}</span><b class="num">${Number(d.slice(8))}</b></button>`)}
@@ -1024,9 +1071,15 @@ if (typeof window === 'undefined') {
                 <button class="btn" id="add-${d}" data-action="activity-new" data-date="${d}" aria-label="Aktivität am ${fmt(d, { day: 'numeric', month: 'long' })} hinzufügen">${icon('plus')} Aktivität</button>
               </div>
               ${items.length ? html`<ul class="list">${items.map((a) => activityRow(a))}</ul>` : html`<p class="day-empty">Noch nichts geplant</p>`}
+              ${dayRoute(t, d)}
             </section>`;
         })}
         <div id="weather-credit"></div>`;
+    }
+
+    function dayRoute(t, d) {
+      const urls = dayRoutes(t, d);
+      return urls.length ? html`<div class="row day-route">${urls.map((url, i) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} ${urls.length > 1 ? `Tagesroute, Teil ${i + 1}` : 'Tagesroute'}</a>`)}</div>` : '';
     }
 
     const checkbox = (id, checked, action, label) => html`<span class="check"><input type="checkbox" id="${id}" data-change="${action}"${checked ? new Safe(' checked') : ''}${label ? html` aria-label="${label}"` : ''}>${icon('check')}</span>`;
@@ -1173,9 +1226,9 @@ if (typeof window === 'undefined') {
 
     function routeLinks(t) {
       const { airport } = t.transfer;
-      const h = t.hotel;
+      const h = sortedHotels(t)[0] || { name: '', address: '', localAddress: '' };
       const to = (h.address || h.localAddress || (h.name && `${h.name}, ${t.destination}`)).trim();
-      if (!airport.trim() || !to) return html`<p class="muted small">Trage den Ankunftsflughafen und unten die Hoteladresse ein, dann erscheinen hier die Routen-Links.</p>`;
+      if (!airport.trim() || !to) return html`<p class="muted small">Trage den Ankunftsflughafen und ein Hotel mit Adresse ein, dann erscheinen hier die Routen-Links.</p>`;
       const from = airportQuery(airport.trim());
       const link = (url, name, label) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon(name)} ${label}</a>`;
       return html`
@@ -1193,13 +1246,13 @@ if (typeof window === 'undefined') {
         ...emergencyNumbers(e.number).map((n) => ['Notruf ' + n, n, true]),
         ['Krankenversicherung', dial(e.insuranceHotline)],
         ['Auslands-Hotline', dial(e.abroadHotline)],
-        ['Hotel', dial(t.hotel.phone)]
+        ...sortedHotels(t).map((h) => [h.name || 'Hotel', dial(h.phone)])
       ].filter(([, n]) => n);
       return calls.length ? html`<div class="row calls">${calls.map(([label, n, sos]) => html`<a class="btn${sos ? ' danger solid' : ''}" href="tel:${n}">${icon('phone')} ${label}</a>`)}</div>` : '';
     }
 
     function viewArrival(t) {
-      const stays = t.bookings.filter((b) => b.type === 'stay' && b.address && b.address !== t.hotel.address).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
+      const stays = t.bookings.filter((b) => b.type === 'stay' && b.address && !t.hotels.some((h) => h.booking === b.id || h.address === b.address)).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
       const flight = t.transfer.airport ? null : t.bookings.filter((b) => b.type === 'flight' && b.to).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'))[0];
       const done = t.checklist.filter((i) => i.done).length;
       return html`
@@ -1225,14 +1278,17 @@ if (typeof window === 'undefined') {
             <div id="route-links">${routeLinks(t)}</div>
           </section>
           <section class="panel">
-            <h2>Hotel für die Taxi-Karte</h2>
+            <div class="section-head"><h2>Hotels & Taxi-Karten</h2><button class="btn" id="hotel-new" data-action="hotel-new">${icon('plus')} Hotel</button></div>
             ${stays.length ? html`<div class="row take">${stays.map((b) => html`<button class="btn" data-action="take-stay" data-id="${b.id}">${icon('bed-double')} „${b.title}“ übernehmen</button>`)}</div>` : ''}
-            <div class="fields">
-              ${bound(t, 'hotel.name', 'Name der Unterkunft')}
-              ${bound(t, 'hotel.address', 'Adresse', { multiline: true, class: 'low' })}
-              ${bound(t, 'hotel.localAddress', 'Adresse in Landessprache', { multiline: true, class: 'low', placeholder: 'z. B. 東京都台東区浅草', hint: 'Am besten von der Hotel-Website oder aus der Buchungsbestätigung kopieren.' })}
-              ${bound(t, 'hotel.phone', 'Telefonnummer', { type: 'tel', placeholder: 'mit Ländervorwahl, z. B. +66 …' })}
-            </div>
+            ${t.hotels.length ? html`<ul class="hotels">${sortedHotels(t).map((h) => {
+              const stay = stayOf(t, h);
+              return html`<li>
+                <div><h3>${h.name || 'Hotel'}</h3>
+                  ${stay?.start ? html`<p class="muted small">${stay.end ? fmtRange(stay.start.slice(0, 10), stay.end.slice(0, 10)) : fmtDate(stay.start.slice(0, 10))}</p>` : ''}
+                  ${h.address ? html`<p>${h.address}</p>` : ''}${h.localAddress ? html`<p>${h.localAddress}</p>` : html`<p class="muted small">Tipp: Ergänze über den Stift die Adresse in Landessprache.</p>`}</div>
+                <button class="icon-btn" id="h-${h.id}" data-action="hotel-edit" data-id="${h.id}" aria-label="${h.name || 'Hotel'} bearbeiten">${icon('pencil')}</button>
+                ${hasTaxi(h) ? html`<button class="btn" id="taxi-${h.id}" data-action="taxi-show" data-id="${h.id}" aria-label="Taxi-Karte für ${h.name || 'Hotel'}">${icon('car')} Taxi-Karte</button>` : ''}</li>`;
+            })}</ul>` : html`<p class="muted">Trage deine Hotels ein. Jedes bekommt eine eigene Taxi-Karte, die du dem Fahrer zeigen kannst.</p>`}
           </section>
           <section class="panel">
             <h2>Notfall-Nummern</h2>
@@ -1496,15 +1552,13 @@ ${JSON.stringify([example], null, 2)}`;
 
     /* Taxi-Karte: füllt den ganzen Bildschirm, immer schwarz auf weiß, Display bleibt an */
     let wakeLock = null;
-    async function taxiCard(t) {
-      const h = t.hotel;
+    async function taxiCard(h) {
       const [main, second] = [h.localAddress, h.address].map((s) => s.trim()).filter(Boolean);
       if (!main) {
         toast('Trage zuerst die Hoteladresse ein.');
-        $('#f-hotel-address').focus();
         return;
       }
-      openerId = 'taxi-open';
+      openerId = document.activeElement?.id || 'taxi-open';
       const size = (s, max) => new Safe(`style="font-size:clamp(1.75rem, ${max - (s.length > 35 ? 2.5 : 0) - (s.length > 80 ? 2 : 0)}vmin, 6rem)"`);
       const phone = dial(h.phone);
       /* Erst Vollbild, dann der Dialog: andersherum läge die Seite darüber. iPhones können kein echtes Vollbild. */
@@ -1532,6 +1586,19 @@ ${JSON.stringify([example], null, 2)}`;
     document.addEventListener('fullscreenchange', () => {
       if (!document.fullscreenElement && dialog.classList.contains('taxi')) closeDialog();
     });
+
+    /* Bei mehreren Hotels erst auswählen, das heutige steht oben */
+    function taxiPick(t) {
+      const hotels = sortedHotels(t).filter(hasTaxi);
+      if (!hotels.length) { hotelForm(t); return; }
+      if (hotels.length === 1) { taxiCard(hotels[0]); return; }
+      const now = new Set(hotels.filter((h) => isStayOn(stayOf(t, h), today())));
+      hotels.sort((a, b) => now.has(b) - now.has(a));
+      openDialog({
+        title: 'Wohin soll das Taxi?',
+        body: html`<div class="pick">${hotels.map((h) => html`<button type="button" class="btn" data-action="taxi-show" data-id="${h.id}">${icon('car')}<span>${h.name || h.address || h.localAddress}${now.has(h) ? html`<span class="muted small">Heute</span>` : ''}</span></button>`)}</div>`
+      });
+    }
 
     /* Formularbausteine */
     const field = (label, name, value = '', { half, hint, ...attrs } = {}) => html`
@@ -1783,6 +1850,29 @@ ${JSON.stringify([example], null, 2)}`;
       });
     }
 
+    function hotelForm(t, h) {
+      const v = h || { name: '', address: '', localAddress: '', phone: '' };
+      const max = BOUND.hotel;
+      openDialog({
+        title: h ? 'Hotel bearbeiten' : 'Neues Hotel',
+        submit: 'Speichern',
+        body: html`<div class="fields">
+          ${field('Name der Unterkunft', 'name', v.name, { maxlength: max.name })}
+          ${area('Adresse', 'address', v.address, max.address)}
+          ${area('Adresse in Landessprache', 'localAddress', v.localAddress, max.localAddress)}
+          <p class="muted small field">Am besten von der Hotel-Website oder aus der Buchungsbestätigung kopieren, z. B. 東京都台東区浅草.</p>
+          ${field('Telefonnummer', 'phone', v.phone, { type: 'tel', maxlength: max.phone, placeholder: 'mit Ländervorwahl, z. B. +66 …' })}
+        </div>`,
+        onSubmit(f) {
+          if (!f.name && !f.address && !f.localAddress) return ['Bitte gib einen Namen oder eine Adresse ein.', 'name'];
+          if (h) Object.assign(h, f); else t.hotels.push({ id: uid(), ...f, booking: '' });
+          closeDialog();
+          commit();
+        },
+        onDelete: h && (() => removeWithUndo('Hotel gelöscht', () => { t.hotels = t.hotels.filter((x) => x !== h); }))
+      });
+    }
+
     function docForm(t, d) {
       openDialog({
         title: d ? 'Link bearbeiten' : 'Neuer Link',
@@ -1852,23 +1942,24 @@ ${JSON.stringify([example], null, 2)}`;
       return { json, name };
     }
 
-    function download({ json, name }) {
-      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    function download({ json, name, ics }) {
+      const url = URL.createObjectURL(new Blob([json], { type: ics ? 'text/calendar;charset=utf-8' : 'application/json' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = name + '.json';
+      const file = name + (ics ? '.ics' : '.json');
+      a.download = file;
       document.body.append(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       closeDialog();
-      toast(`${name}.json wurde erstellt`);
+      toast(`${file} wurde erstellt`);
     }
 
     /* Manche Handys teilen keine .json-Dateien, dann wird dieselbe Datei als .txt verschickt */
-    function shareFile({ json, name }) {
+    function shareFile({ json, name, ics }) {
       if (!navigator.canShare) return null;
-      const files = [new File([json], name + '.json', { type: 'application/json' }), new File([json], name + '.txt', { type: 'text/plain' })];
+      const files = ics ? [new File([json], name + '.ics', { type: 'text/calendar' })] : [new File([json], name + '.json', { type: 'application/json' }), new File([json], name + '.txt', { type: 'text/plain' })];
       return files.find((f) => navigator.canShare({ files: [f] })) || null;
     }
     async function share(data) {
@@ -1879,8 +1970,8 @@ ${JSON.stringify([example], null, 2)}`;
       }
     }
 
-    const shareButtons = (kind) => html`<div class="row">
-      ${shareFile({ json: '{}', name: 'test' }) ? html`<button type="button" class="btn primary" data-action="${kind}-send">${icon('share-2')} Senden</button>` : ''}
+    const shareButtons = (kind, ics = false) => html`<div class="row">
+      ${shareFile({ json: '{}', name: 'test', ics }) ? html`<button type="button" class="btn primary" data-action="${kind}-send">${icon('share-2')} Senden</button>` : ''}
       <button type="button" class="btn" data-action="${kind}-download">${icon('download')} Datei speichern</button></div>`;
 
     function shareTripDialog(t) {
@@ -1906,6 +1997,109 @@ ${JSON.stringify([example], null, 2)}`;
       if (!form.elements.expenses.checked) { t.expenses = []; t.people = []; t.payments = []; t.budget = 0; }
       if (!form.elements.personal.checked) { t.docs = []; t.emergency.policy = ''; }
       return exportData([t], 'trip');
+    }
+
+    /* --- Kalender-Export (iCalendar, RFC 5545) --------------------------------- */
+    /* Ortszeit "2026-07-14T09:30" in einer Zeitzone als Zeitpunkt (ms) */
+    function instant(local, tz) {
+      const wall = Date.parse(local + ':00Z');
+      const guess = wall - offsetMinutes(tz, new Date(wall)) * 6e4;
+      return wall - offsetMinutes(tz, new Date(guess)) * 6e4;
+    }
+    /* Zeitzonen einer Strecke: eigene Wahl, sonst bekannter Ort, sonst Hinreise = von zu Hause, Rückreise = nach Hause */
+    function legZones(t, b) {
+      const known = (place) => (PLACES.find(([re]) => re.test(place.toLowerCase())) || [])[1];
+      const d = (b.start || b.end).slice(0, 10);
+      const out = d <= t.start;
+      const back = !out && d >= t.end;
+      return [b.fromTz || known(b.from) || (out ? deviceTz() : t.timezone), b.toTz || known(b.to) || (back ? deviceTz() : t.timezone)];
+    }
+    const calendarBookings = (t) => t.bookings.filter((b) => b.start);
+    /* Nur nachfragen, wo Zeitzonen überhaupt eine Rolle spielen */
+    const zoneBookings = (t) => calendarBookings(t).filter((b) => BOOKING_TYPES[b.type].route && [...legZones(t, b), t.timezone, deviceTz()].some((z, _, all) => z !== all[0]));
+
+    function calendarFile(t, { remind, codes }) {
+      const esc5545 = (v) => String(v).replace(/\\/g, '\\\\').replace(/([;,])/g, '\\$1').replace(/\r?\n|\r/g, '\\n');
+      const utc = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
+      const plain = (d) => d.replace(/-/g, '');
+      const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Reiseplaner//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+      const add = (id, { title, place, note, days, from, to, alarm }) => {
+        lines.push('BEGIN:VEVENT', `UID:${t.id}-${id}@reiseplaner`, `DTSTAMP:${utc(Date.now())}`, `SEQUENCE:${Math.floor(Date.now() / 6e4)}`);
+        if (days) lines.push(`DTSTART;VALUE=DATE:${plain(days[0])}`, `DTEND;VALUE=DATE:${plain(addDays(days[1], 1))}`, 'TRANSP:TRANSPARENT');
+        else lines.push(`DTSTART:${utc(from)}`, `DTEND:${utc(to > from ? to : from + HOUR)}`);
+        lines.push('SUMMARY:' + esc5545(title));
+        if (place) lines.push('LOCATION:' + esc5545(place));
+        const info = note.filter(Boolean).join('\n');
+        if (info) lines.push('DESCRIPTION:' + esc5545(info));
+        if (remind && alarm && !days) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc5545(title), `TRIGGER:-PT${alarm}H`, 'END:VALARM');
+        lines.push('END:VEVENT');
+      };
+      for (const b of calendarBookings(t)) {
+        const type = BOOKING_TYPES[b.type];
+        const [startLabel, endLabel] = [type.start, type.end].map((x) => x.replace(' (Ortszeit)', ''));
+        const note = [`${startLabel}: ${fmtDateTime(b.start)} Ortszeit`, b.end && `${endLabel}: ${fmtDateTime(b.end)} Ortszeit`, codes && b.code && `Buchungscode: ${b.code}`, b.note];
+        const title = type.route && (b.from || b.to) ? `${b.title}: ${[b.from, b.to].filter(Boolean).join(' – ')}` : b.title;
+        const [fromTz, toTz] = type.route ? legZones(t, b) : [t.timezone, t.timezone];
+        /* Unterkunft und Mietwagen über mehrere Tage als ganztägiger Balken */
+        const long = !type.route && b.end && b.end.slice(0, 10) > b.start.slice(0, 10);
+        if (long || b.type === 'stay') add(b.id, { title, place: b.address, note, days: [b.start.slice(0, 10), (b.end > b.start ? b.end : b.start).slice(0, 10)] });
+        else add(b.id, { title, place: b.address || b.from, note, from: instant(b.start, fromTz), to: b.end ? instant(b.end, toTz) : 0, alarm: b.type === 'flight' ? 3 : 1 });
+      }
+      for (const a of t.activities) {
+        const base = { title: a.title, place: a.place, note: [a.time && `Beginn: ${a.time} Uhr Ortszeit`, a.note] };
+        if (a.time) add(a.id, { ...base, from: instant(`${a.date}T${a.time}`, t.timezone), to: 0, alarm: 1 });
+        else add(a.id, { ...base, days: [a.date, a.date] });
+      }
+      lines.push('END:VCALENDAR');
+      /* Zeilen dürfen höchstens 75 Byte lang sein, Fortsetzungen beginnen mit einem Leerzeichen */
+      const bytes = (c) => new TextEncoder().encode(c).length;
+      const fold = (line) => {
+        let out = '';
+        let size = 0;
+        for (const c of line) {
+          if (size + bytes(c) > 74) { out += '\r\n '; size = 1; }
+          out += c;
+          size += bytes(c);
+        }
+        return out;
+      };
+      return lines.map(fold).join('\r\n') + '\r\n';
+    }
+
+    function calendarDialog(t) {
+      const count = calendarBookings(t).length + t.activities.length;
+      if (!count) { toast('Trage zuerst Buchungen mit Datum oder Aktivitäten ein.'); return; }
+      const zones = zoneBookings(t);
+      openDialog({
+        title: 'In Kalender übernehmen',
+        cancel: 'Schließen',
+        body: html`
+          <p>${plural(count, 'Termin', 'Termine')} aus „${tripName(t)}“ als Kalenderdatei. Öffne sie auf dem Handy und bestätige das Hinzufügen.</p>
+          <div class="choice">
+            <label class="tick"><input type="checkbox" name="remind" checked><span>Erinnerungen setzen<br><span class="muted small">3 Stunden vor Flügen, 1 Stunde vor Zügen und Aktivitäten mit Uhrzeit. Manche Kalender nehmen stattdessen ihre eigene Standard-Erinnerung.</span></span></label>
+            <label class="tick"><input type="checkbox" name="codes"><span>Buchungscodes in die Termine schreiben</span></label>
+          </div>
+          ${zones.length ? html`<div class="choice"><h3>Stimmen die Zeitzonen?</h3><p>Damit Abflug und Ankunft im Kalender richtig stehen.</p>
+            <div class="fields">${zones.map((b) => {
+              const [from, to] = legZones(t, b);
+              return html`${select(`${b.title}: Abfahrt${b.from ? ' ' + b.from : ''}`, 'from-' + b.id, tzOptions(from), { half: true })}${select(`Ankunft${b.to ? ' ' + b.to : ''}`, 'to-' + b.id, tzOptions(to), { half: true })}`;
+            })}</div></div>` : ''}
+          ${shareButtons('calendar', true)}
+          <p class="muted small cal-hint">Google Kalender: Klappt das Öffnen auf dem Handy nicht, importiere die Datei am PC auf calendar.google.com unter „Einstellungen“, „Importieren & Exportieren“. Spätere Änderungen in der App kommen erst mit einem neuen Export in den Kalender.</p>`
+      });
+    }
+
+    function calendarExport(t) {
+      const form = $('form', dialog).elements;
+      let changed = false;
+      for (const b of zoneBookings(t)) {
+        const [from, to] = legZones(t, b);
+        const [newFrom, newTo] = [form['from-' + b.id].value, form['to-' + b.id].value];
+        if (newFrom !== from) { b.fromTz = newFrom; changed = true; }
+        if (newTo !== to) { b.toTz = newTo; changed = true; }
+      }
+      if (changed) save();
+      return { json: calendarFile(t, { remind: form.remind.checked, codes: form.codes.checked }), name: `kalender-${slug(tripName(t))}`, ics: true };
     }
 
     function backupDialog() {
@@ -2012,7 +2206,22 @@ ${JSON.stringify([example], null, 2)}`;
       'debt-paid': (el, t) => removeWithUndo('Als beglichen eingetragen', () => t.payments.push({ id: uid(), from: el.dataset.from, to: el.dataset.to, amount: Number(el.dataset.amount), date: today() })),
       'payment-delete': (el, t) => removeWithUndo('Zahlung entfernt', () => { t.payments = t.payments.filter((x) => x.id !== el.dataset.id); }),
       'weather-place': (_, t) => weatherPlaceForm(t),
-      taxi: (_, t) => taxiCard(t),
+      taxi: (_, t) => taxiPick(t),
+      async 'taxi-show'(el, t) {
+        const h = byId(t.hotels, el.dataset.id);
+        if (dialog.open) {
+          /* Das Aufräumen des Auswahldialogs abwarten, sonst leert es die Karte */
+          const closed = new Promise((done) => dialog.addEventListener('close', done, { once: true }));
+          closeDialog();
+          await closed;
+        }
+        taxiCard(h);
+      },
+      'hotel-new': (_, t) => hotelForm(t),
+      'hotel-edit': (el, t) => hotelForm(t, byId(t.hotels, el.dataset.id)),
+      calendar: (_, t) => calendarDialog(t),
+      'calendar-send': (_, t) => { const data = calendarExport(t); if (data) share(data); },
+      'calendar-download': (_, t) => { const data = calendarExport(t); if (data) download(data); },
       'take-flight'(el, t) {
         const b = byId(t.bookings, el.dataset.id);
         const code = b.to.match(/\b[A-Z]{3}\b/);
@@ -2020,8 +2229,7 @@ ${JSON.stringify([example], null, 2)}`;
       },
       'take-stay'(el, t) {
         const b = byId(t.bookings, el.dataset.id);
-        /* Landessprache und Telefon gehören zum vorherigen Hotel */
-        removeWithUndo('Unterkunft übernommen', () => { t.hotel = { name: b.title, address: b.address, localAddress: '', phone: '' }; });
+        removeWithUndo('Unterkunft übernommen', () => t.hotels.push({ id: uid(), name: b.title, address: b.address, localAddress: '', phone: '', booking: b.id }));
       },
       'doc-new': (_, t) => docForm(t),
       'doc-edit': (el, t) => docForm(t, byId(t.docs, el.dataset.id)),

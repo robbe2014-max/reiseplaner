@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v7';
+  const CACHE = 'reiseplaner-v8';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -65,6 +65,7 @@ if (typeof window === 'undefined') {
     const DATA_VERSION = 5;
     const WEATHER_KEY = 'reiseplaner.wetter';
     const SAFETY_PREFIX = 'reiseplaner.data.vor-v';
+    const BACKUP_KEY = 'reiseplaner.sicherung';
     const MAX_DAYS = 366;
 
     /* Lucide Icons (https://lucide.dev), ISC-Lizenz, Copyright (c) Lucide Contributors */
@@ -591,7 +592,14 @@ if (typeof window === 'undefined') {
       const stays = t.bookings.filter((b) => b.type === 'stay');
       return stays.find((b) => b.id === h.booking) || stays.find((b) => b.address && b.address === h.address) || null;
     };
-    const sortedHotels = (t) => t.hotels.map((h) => [h, stayOf(t, h)?.start || '9']).sort((a, b) => a[1].localeCompare(b[1])).map(([h]) => h);
+    /* Alle Karten: eigene Einträge und gebuchte Unterkünfte mit Adresse, die noch keinen eigenen haben.
+       fromBooking: nur abgeleitet, wird erst beim Bearbeiten als Eintrag gespeichert. */
+    const hotelCards = (t) => {
+      const linked = new Set(t.hotels.map((h) => stayOf(t, h)?.id));
+      return [...t.hotels, ...t.bookings.filter((b) => b.type === 'stay' && b.address && !linked.has(b.id))
+        .map((b) => ({ id: b.id, name: b.title, address: b.address, localAddress: '', phone: '', booking: b.id, fromBooking: true }))];
+    };
+    const sortedHotels = (t) => hotelCards(t).map((h) => [h, stayOf(t, h)?.start || '9']).sort((a, b) => a[1].localeCompare(b[1])).map(([h]) => h);
     const isStayOn = (b, d) => !!b && b.start !== '' && b.start.slice(0, 10) <= d && d <= (b.end || b.start).slice(0, 10);
     const hasTaxi = (h) => !!(h.localAddress || h.address);
 
@@ -792,7 +800,7 @@ if (typeof window === 'undefined') {
         <span class="muted small num rain">${w.rain === null ? '' : html`<span class="sr">Regenrisiko </span>${icon('umbrella')}${w.rain} %`}</span></li>`;
     }
 
-    const weatherCredit = html`<p class="muted small credit">Wetterdaten: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>), Orte: GeoNames. Dafür wird nur der Ort abgefragt, deine Reisedaten bleiben auf dem Gerät.</p>`;
+    const weatherCredit = html`<p class="muted small credit">Wetterdaten: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>), Orte: GeoNames</p>`;
 
     function weatherSection(t) {
       const places = weatherPlaces(t);
@@ -822,7 +830,8 @@ if (typeof window === 'undefined') {
       return html`
         ${soon ? '' : html`<p class="muted">Die Vorhersage für deine Reisetage erscheint ab dem ${fmtDate(addDays(t.start, 2 - FORECAST_DAYS))}.</p>`}
         ${blocks.map((b) => html`<div class="weather-place">${b}</div>`)}
-        ${weatherCredit}`;
+        ${weatherCredit}
+        <p class="muted small">Dafür wird nur der Ort abgefragt, deine Reisedaten bleiben auf dem Gerät.</p>`;
     }
 
     function weatherLine(t, d) {
@@ -906,6 +915,8 @@ if (typeof window === 'undefined') {
           <div><h1>Meine Reisen</h1>${trips.length ? html`<p class="muted">${[active.length ? `${active.length} geplant` : '', past.length ? `${past.length} abgeschlossen` : ''].filter(Boolean).join(' · ')}</p>` : ''}</div>
           <button class="btn primary" id="btn-new" data-action="trip-new">${icon('plus')} Neue Reise</button>
         </div>
+        ${backupDue() ? html`<div class="notice calm">${icon('archive')}<div><p>${backupInfo().at ? 'Deine letzte Sicherung ist über 30 Tage her.' : 'Deine Reisen sind noch nicht gesichert.'} Sie liegen nur in diesem Browser.</p>
+          <div class="row"><button class="btn" id="backup-now" data-action="backup">Jetzt sichern</button><button class="btn" data-action="backup-later">Später</button></div></div></div>` : ''}
         ${trips.length === 0 ? html`
           <div class="empty">
             <h2>Wohin geht’s als Nächstes?</h2>
@@ -1043,6 +1054,24 @@ if (typeof window === 'undefined') {
         </article>`;
     }
 
+    /* Abflug, Ankunft, Check-in und Check-out eines Tages, abgeleitet aus den Buchungen */
+    function bookingEvents(t, d) {
+      return t.bookings.flatMap((b) => {
+        const type = BOOKING_TYPES[b.type];
+        const sameDay = b.start && b.end && b.start.slice(0, 10) === b.end.slice(0, 10);
+        const way = type.route ? [b.from, b.to].filter(Boolean).join(' → ') : b.address;
+        const event = (at, label, until) => (at && at.slice(0, 10) === d ? [{ time: at.slice(11), label: label.replace(' (Ortszeit)', '') + (until ? ` bis ${until} Uhr` : ''), b, way }] : []);
+        return sameDay && b.type !== 'car' ? event(b.start, type.start, b.end.slice(11)) : [...event(b.start, type.start), ...event(b.end, type.end)];
+      });
+    }
+    const bookingRow = ({ time, label, b, way }) => html`
+      <li class="from-booking">
+        <span class="booking-mark">${icon(BOOKING_TYPES[b.type].icon)}</span>
+        <span class="act-time">${time}</span>
+        <div class="list-body"><h3>${b.title}</h3><p>${label}${way ? ` · ${way}` : ''}</p></div>
+        <button class="icon-btn" data-action="booking-edit" data-id="${b.id}" aria-label="Buchung ${b.title} bearbeiten">${icon('pencil')}</button>
+      </li>`;
+
     function viewPlan(t) {
       const days = tripDays(t);
       const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99');
@@ -1063,14 +1092,14 @@ if (typeof window === 'undefined') {
             <ul class="list">${outside.map((a) => activityRow(a, true))}</ul>
           </section>` : ''}
         ${days.map((d, i) => {
-          const items = t.activities.filter((a) => a.date === d).sort(byTime);
+          const items = [...bookingEvents(t, d), ...t.activities.filter((a) => a.date === d)].sort(byTime);
           return html`
             <section class="day" id="tag-${d}">
               <div class="day-head">
                 <div><h2>${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p>Tag ${i + 1}${d === today() ? ' · Heute' : ''}</p><div data-weather-day="${d}"></div></div>
                 <button class="btn" id="add-${d}" data-action="activity-new" data-date="${d}" aria-label="Aktivität am ${fmt(d, { day: 'numeric', month: 'long' })} hinzufügen">${icon('plus')} Aktivität</button>
               </div>
-              ${items.length ? html`<ul class="list">${items.map((a) => activityRow(a))}</ul>` : html`<p class="day-empty">Noch nichts geplant</p>`}
+              ${items.length ? html`<ul class="list">${items.map((a) => (a.b ? bookingRow(a) : activityRow(a)))}</ul>` : html`<p class="day-empty">Noch nichts geplant</p>`}
               ${dayRoute(t, d)}
             </section>`;
         })}
@@ -1170,7 +1199,6 @@ if (typeof window === 'undefined') {
             <button class="btn" id="budget-edit" data-action="budget-edit">${icon('pencil')} Budget & Währung ändern</button>
           </section>
         </div>
-        ${splitSection(t)}
         <section class="section"><div class="section-head"><h2>Ausgaben</h2></div>
           ${items.length ? html`<ul class="list expenses">${items.map((e) => html`
             <li>
@@ -1178,7 +1206,8 @@ if (typeof window === 'undefined') {
               <div class="amount">${money(inHome(t, e), t.homeCurrency)}${e.local && foreign ? html`<span>${money(e.amount, t.currency)}</span>` : ''}</div>
               <button class="icon-btn" id="e-${e.id}" data-action="expense-edit" data-id="${e.id}" aria-label="${e.title} bearbeiten">${icon('pencil')}</button>
             </li>`)}</ul>` : html`<p class="empty">Noch keine Ausgaben erfasst.</p>`}
-        </section>`;
+        </section>
+        ${splitSection(t)}`;
     }
 
     const payerInfo = (t, e) => (e.paidBy
@@ -1252,7 +1281,7 @@ if (typeof window === 'undefined') {
     }
 
     function viewArrival(t) {
-      const stays = t.bookings.filter((b) => b.type === 'stay' && b.address && !t.hotels.some((h) => h.booking === b.id || h.address === b.address)).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
+      const cards = sortedHotels(t);
       const flight = t.transfer.airport ? null : t.bookings.filter((b) => b.type === 'flight' && b.to).sort((a, b) => (a.start || '9').localeCompare(b.start || '9'))[0];
       const done = t.checklist.filter((i) => i.done).length;
       return html`
@@ -1279,8 +1308,7 @@ if (typeof window === 'undefined') {
           </section>
           <section class="panel">
             <div class="section-head"><h2>Hotels & Taxi-Karten</h2><button class="btn" id="hotel-new" data-action="hotel-new">${icon('plus')} Hotel</button></div>
-            ${stays.length ? html`<div class="row take">${stays.map((b) => html`<button class="btn" data-action="take-stay" data-id="${b.id}">${icon('bed-double')} „${b.title}“ übernehmen</button>`)}</div>` : ''}
-            ${t.hotels.length ? html`<ul class="hotels">${sortedHotels(t).map((h) => {
+            ${cards.length ? html`<ul class="hotels">${cards.map((h) => {
               const stay = stayOf(t, h);
               return html`<li>
                 <div><h3>${h.name || 'Hotel'}</h3>
@@ -1289,7 +1317,7 @@ if (typeof window === 'undefined') {
                 <button class="icon-btn" id="h-${h.id}" data-action="hotel-edit" data-id="${h.id}" aria-label="${h.name || 'Hotel'} bearbeiten">${icon('pencil')}</button>
                 ${hasTaxi(h) ? html`<div class="row"><button class="btn" id="taxi-${h.id}" data-action="taxi-show" data-id="${h.id}" aria-label="Taxi-Karte für ${h.name || 'Hotel'}">${icon('car')} Taxi-Karte</button>
                   <button class="btn" data-action="explore" data-id="${h.id}" aria-label="Umgebung von ${h.name || 'Hotel'} entdecken">${icon('star')} Umgebung</button></div>` : ''}</li>`;
-            })}</ul>` : html`<p class="muted">Trage deine Hotels ein. Jedes bekommt eine eigene Taxi-Karte, die du dem Fahrer zeigen kannst.</p>`}
+            })}</ul>` : html`<p class="muted">Unterkünfte mit Adresse aus der Übersicht erscheinen hier von selbst. Jede bekommt eine Taxi-Karte, die du dem Fahrer zeigen kannst.</p>`}
           </section>
           <section class="panel">
             <h2>Notfall-Nummern</h2>
@@ -1344,12 +1372,10 @@ if (typeof window === 'undefined') {
     };
     /* Orte für die Suche: eigene Unterkünfte (Hotels und Buchungen mit Adresse), danach die Städte */
     function searchSpots(t) {
-      const linked = new Set(t.hotels.map((h) => stayOf(t, h)?.id));
-      const near = (key, name, address, stay) => ({ key, label: name || address, address, stay, inPlace: `in der Nähe von ${address}` });
-      const homes = [
-        ...sortedHotels(t).filter(hasTaxi).map((h) => near('h-' + h.id, h.name, h.address || h.localAddress, stayOf(t, h))),
-        ...t.bookings.filter((b) => b.type === 'stay' && b.address && !linked.has(b.id)).map((b) => near('b-' + b.id, b.title, b.address, b))
-      ].sort((a, b) => (a.stay?.start || '9').localeCompare(b.stay?.start || '9'));
+      const homes = sortedHotels(t).filter(hasTaxi).map((h) => {
+        const address = h.address || h.localAddress;
+        return { key: 'h-' + h.id, label: h.name || address, address, stay: stayOf(t, h), inPlace: `in der Nähe von ${address}` };
+      });
       return [...homes, ...searchPlaces(t.destination).map((p) => ({ key: 'o-' + p, label: p.split(',')[0], place: p, inPlace: `in ${p}` }))];
     }
     /* Ohne eigene Wahl: die heutige Unterkunft, sonst die erste, sonst die Stadt. Am Umzugstag gilt die neue. */
@@ -1543,8 +1569,9 @@ ${JSON.stringify([example], null, 2)}`;
       dialog.innerHTML = html`
         <form data-submit="dialog" novalidate>
           <div class="dialog-head"><h2 id="dialog-title">${title}</h2><button type="button" class="icon-btn" data-action="dialog-close" aria-label="Schließen">${icon('x')}</button></div>
-          <div class="dialog-body">${body}<p class="form-error" role="alert" hidden></p></div>
+          <div class="dialog-body">${body}</div>
           <div class="dialog-foot">
+            <p class="form-error" role="alert" hidden></p>
             ${onDelete ? html`<button type="button" class="btn danger" data-action="dialog-delete">${icon('trash-2')} Löschen</button>` : ''}
             <button type="button" class="btn" data-action="dialog-close">${cancel}</button>
             ${submit ? html`<button class="btn ${danger ? 'danger solid' : 'primary'}">${submit}</button>` : ''}
@@ -1638,7 +1665,7 @@ ${JSON.stringify([example], null, 2)}`;
 
     function tripForm(t) {
       const isNew = !t;
-      const v = t || { title: '', destination: '', start: '', end: '', timezone: deviceTz(), homeCurrency: 'EUR', currency: 'EUR', budget: 0, color: Object.keys(COLORS)[state.trips.length % 6], notes: '' };
+      const v = t || { title: '', destination: '', start: '', end: '', timezone: deviceTz(), homeCurrency: 'EUR', currency: 'EUR', budget: 0, color: Object.keys(COLORS).find((c) => !state.trips.some((x) => x.color === c)) || Object.keys(COLORS)[state.trips.length % 6], notes: '' };
       openDialog({
         title: isNew ? 'Neue Reise' : 'Reise bearbeiten',
         submit: isNew ? 'Reise anlegen' : 'Speichern',
@@ -1703,7 +1730,19 @@ ${JSON.stringify([example], null, 2)}`;
           /* Flüge über die Datumsgrenze können (in Ortszeit) vor dem Abflug landen */
           if (f.type !== 'flight' && f.start && f.end && f.end < f.start) return ['Das Ende liegt vor dem Beginn.', 'end'];
           if (!BOOKING_TYPES[f.type].route) f.from = f.to = '';
-          if (b) Object.assign(b, f); else t.bookings.push({ id: uid(), ...f });
+          if (b) {
+            /* Taxi-Karte mitziehen, solange dort nichts Eigenes eingetragen wurde */
+            const card = t.hotels.find((h) => stayOf(t, h) === b);
+            if (card) {
+              card.booking = b.id;
+              if (card.name === b.title) card.name = f.title;
+              if (card.address === b.address && f.address) {
+                if (card.address !== f.address) card.localAddress = '';
+                card.address = f.address;
+              }
+            }
+            Object.assign(b, f);
+          } else t.bookings.push({ id: uid(), ...f });
           closeDialog();
           commit();
         },
@@ -1884,11 +1923,11 @@ ${JSON.stringify([example], null, 2)}`;
         </div>`,
         onSubmit(f) {
           if (!f.name && !f.address && !f.localAddress) return ['Bitte gib einen Namen oder eine Adresse ein.', 'name'];
-          if (h) Object.assign(h, f); else t.hotels.push({ id: uid(), ...f, booking: '' });
+          if (h && !h.fromBooking) Object.assign(h, f); else t.hotels.push({ id: uid(), ...f, booking: h ? h.booking : '' });
           closeDialog();
           commit();
         },
-        onDelete: h && (() => removeWithUndo('Hotel gelöscht', () => { t.hotels = t.hotels.filter((x) => x !== h); }))
+        onDelete: h && !h.fromBooking && (() => removeWithUndo(stayOf(t, h) ? 'Angaben gelöscht, die Buchung in der Übersicht bleibt' : 'Hotel gelöscht', () => { t.hotels = t.hotels.filter((x) => x !== h); }))
       });
     }
 
@@ -1955,8 +1994,8 @@ ${JSON.stringify([example], null, 2)}`;
     const slug = (s) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
       .normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'reise';
 
-    function exportData(trips, kind) {
-      const json = JSON.stringify({ app: 'reiseplaner', version: DATA_VERSION, kind, exportedAt: new Date().toISOString(), trips }, null, 2);
+    function exportData(trips, kind, extra = {}) {
+      const json = JSON.stringify({ app: 'reiseplaner', version: DATA_VERSION, kind, exportedAt: new Date().toISOString(), ...extra, trips }, null, 2);
       const name = kind === 'trip' ? `reise-${slug(tripName(trips[0]))}` : `reiseplaner-backup-${today()}`;
       return { json, name };
     }
@@ -1984,8 +2023,11 @@ ${JSON.stringify([example], null, 2)}`;
     async function share(data) {
       try {
         await navigator.share({ files: [shareFile(data)], title: data.name });
+        return true;
       } catch (err) {
-        if (err.name !== 'AbortError') download(data);
+        if (err.name === 'AbortError') return false;
+        download(data);
+        return true;
       }
     }
 
@@ -2000,9 +2042,9 @@ ${JSON.stringify([example], null, 2)}`;
         body: html`
           <p>Schicke die Datei an Freunde oder auf dein anderes Gerät. Dort öffnet man den Reiseplaner und tippt oben auf das Archiv-Symbol und „Datei auswählen“.</p>
           <div class="choice">
-            <label class="tick"><input type="checkbox" name="codes" checked><span>Buchungscodes mitschicken<br><span class="muted small">Für Freunde besser ausschalten. Mit Code und Nachname lassen sich viele Buchungen ändern.</span></span></label>
+            <label class="tick"><input type="checkbox" name="codes"><span>Buchungscodes mitschicken<br><span class="muted small">Nur für dein eigenes Gerät einschalten. Mit Code und Nachname lassen sich viele Buchungen ändern.</span></span></label>
             <label class="tick"><input type="checkbox" name="expenses" checked><span>Budget, Ausgaben und Mitreisende mitschicken</span></label>
-            <label class="tick"><input type="checkbox" name="personal" checked><span>Policennummer und Dokumenten-Links mitschicken<br><span class="muted small">Für Freunde besser ausschalten, wenn darin persönliche Daten stehen.</span></span></label>
+            <label class="tick"><input type="checkbox" name="personal"><span>Policennummer und Dokumenten-Links mitschicken<br><span class="muted small">Nur für dein eigenes Gerät einschalten, wenn darin persönliche Daten stehen.</span></span></label>
           </div>
           ${shareButtons('trip')}`
       });
@@ -2015,7 +2057,8 @@ ${JSON.stringify([example], null, 2)}`;
       if (!form.elements.codes.checked) { t.bookings.forEach((b) => { b.code = ''; }); t.transfer.code = ''; }
       if (!form.elements.expenses.checked) { t.expenses = []; t.people = []; t.payments = []; t.budget = 0; }
       if (!form.elements.personal.checked) { t.docs = []; t.emergency.policy = ''; }
-      return exportData([t], 'trip');
+      const omitted = ['codes', 'expenses', 'personal'].filter((k) => !form.elements[k].checked);
+      return exportData([t], 'trip', { omitted });
     }
 
     /* --- Kalender-Export (iCalendar, RFC 5545) --------------------------------- */
@@ -2101,7 +2144,7 @@ ${JSON.stringify([example], null, 2)}`;
           ${zones.length ? html`<div class="choice"><h3>Stimmen die Zeitzonen?</h3><p>Damit Abflug und Ankunft im Kalender richtig stehen.</p>
             <div class="fields">${zones.map((b) => {
               const [from, to] = legZones(t, b);
-              return html`${select(`${b.title}: Abfahrt${b.from ? ' ' + b.from : ''}`, 'from-' + b.id, tzOptions(from), { half: true })}${select(`Ankunft${b.to ? ' ' + b.to : ''}`, 'to-' + b.id, tzOptions(to), { half: true })}`;
+              return html`${select(`${b.title}: ${b.type === 'flight' ? 'Abflug' : 'Abfahrt'}${b.from ? ' ' + b.from : ''}`, 'from-' + b.id, tzOptions(from), { half: true })}${select(`Ankunft${b.to ? ' ' + b.to : ''}`, 'to-' + b.id, tzOptions(to), { half: true })}`;
             })}</div></div>` : ''}
           ${shareButtons('calendar', true)}
           <p class="muted small cal-hint">Google Kalender: Klappt das Öffnen auf dem Handy nicht, importiere die Datei am PC auf calendar.google.com unter „Einstellungen“, „Importieren & Exportieren“. Spätere Änderungen in der App kommen erst mit einem neuen Export in den Kalender.</p>`
@@ -2121,21 +2164,48 @@ ${JSON.stringify([example], null, 2)}`;
       return { json: calendarFile(t, { remind: form.remind.checked, codes: form.codes.checked }), name: `kalender-${slug(tripName(t))}`, ics: true };
     }
 
+    /* Zeitpunkt der letzten Sicherung. "later" verschiebt nur die Erinnerung. */
+    const backupInfo = () => { try { return obj(JSON.parse(localStorage.getItem(BACKUP_KEY))); } catch { return {}; } };
+    const setBackupInfo = (change) => { try { localStorage.setItem(BACKUP_KEY, JSON.stringify({ ...backupInfo(), ...change })); } catch { /* nur eine Erinnerung */ } };
+    const backupDue = () => {
+      const { at = 0, later = 0 } = backupInfo();
+      return state.trips.some((t) => !t.demo) && Date.now() - at > 30 * 864e5 && Date.now() > later;
+    };
+
     function backupDialog() {
       openDialog({
         title: 'Backup & Import',
         cancel: 'Schließen',
         body: html`
           <p>Deine Reisen liegen nur in diesem Browser. Werden die Browserdaten gelöscht, sind sie weg. Sichere sie deshalb ab und zu.</p>
+          <p class="muted small">Letzte Sicherung: ${backupInfo().at ? new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric' }).format(backupInfo().at) : 'noch keine'}</p>
           <div class="choice"><h3>Alles sichern</h3><p>${state.trips.length ? `${plural(state.trips.length, 'Reise', 'Reisen')} in einer Datei, zum Aufbewahren oder für dein anderes Gerät.` : 'Du hast noch keine Reisen.'}</p>${state.trips.length ? shareButtons('all') : ''}</div>
           <div class="choice"><h3>Datei importieren</h3><p>Eine einzelne Reise oder ein komplettes Backup.</p>
             <button type="button" class="btn" data-action="import">${icon('upload')} Datei auswählen</button></div>`
       });
     }
 
+    /* Was beim Teilen bewusst weggelassen wurde, darf beim Aktualisieren nichts Vorhandenes löschen */
+    function keepOmitted(t, old, omitted) {
+      if (omitted.includes('codes')) {
+        for (const b of t.bookings) b.code = b.code || (byId(old.bookings, b.id)?.code ?? '');
+        t.transfer.code = t.transfer.code || old.transfer.code;
+      }
+      if (omitted.includes('expenses') && !t.expenses.length && !t.people.length) {
+        const { expenses, people, payments, budget } = old;
+        Object.assign(t, { expenses, people, payments, budget: t.budget || budget });
+      }
+      if (omitted.includes('personal')) {
+        t.docs = [...old.docs, ...t.docs.filter((d) => !byId(old.docs, d.id))];
+        t.emergency.policy = t.emergency.policy || old.emergency.policy;
+      }
+      return t;
+    }
+
     async function importFile(file) {
       let trips;
       let kind;
+      let omitted;
       try {
         const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
         if (data.app !== 'reiseplaner' || !Array.isArray(data.trips)) throw new Error('format');
@@ -2145,6 +2215,7 @@ ${JSON.stringify([example], null, 2)}`;
           return;
         }
         kind = data.kind;
+        omitted = Array.isArray(data.omitted) ? data.omitted : [];
         trips = data.trips.map(normalizeTrip).filter(Boolean);
         if (!trips.length) throw new Error('leer');
       } catch {
@@ -2155,7 +2226,7 @@ ${JSON.stringify([example], null, 2)}`;
       const known = trips.filter((t) => state.trips.some((x) => x.id === t.id)).length;
       const names = trips.slice(0, 5).map(tripName).join(', ') + (trips.length > 5 ? ' …' : '');
       const canReplaceAll = kind === 'backup' && state.trips.length > 0;
-      if (!known && !canReplaceAll) { applyImport(trips, 'update'); return; }
+      if (!known && !canReplaceAll) { applyImport(trips, 'update', omitted); return; }
 
       const radio = (value, title, info, checked) => html`<label class="tick"><input type="radio" name="mode" value="${value}"${checked ? new Safe(' checked') : ''}><span>${title}<br><span class="muted small">${info}</span></span></label>`;
       openDialog({
@@ -2165,16 +2236,16 @@ ${JSON.stringify([example], null, 2)}`;
           <p class="wrap-any">Gefunden: ${names}</p>
           <div class="choice">
             ${known
-              ? radio('update', 'Vorhandene Reisen aktualisieren', `${plural(known, 'Reise gibt', 'Reisen geben')} es hier schon. ${known === 1 ? 'Sie wird' : 'Sie werden'} durch den Stand aus der Datei ersetzt.`, true)
+              ? radio('update', 'Vorhandene Reisen aktualisieren', `${plural(known, 'Reise gibt', 'Reisen geben')} es hier schon. ${known === 1 ? 'Sie wird' : 'Sie werden'} durch den Stand aus der Datei ersetzt.${omitted.length ? ' Was beim Teilen weggelassen wurde, bleibt bei dir erhalten.' : ''}`, true)
               : radio('update', 'Hinzufügen', 'Deine bisherigen Reisen bleiben unverändert.', true)}
             ${known ? radio('copy', 'Als Kopie hinzufügen', 'Deine bisherigen Reisen bleiben unverändert.') : ''}
             ${canReplaceAll ? radio('replace', 'Alles ersetzen', 'Alle Reisen auf diesem Gerät werden entfernt und durch das Backup ersetzt.') : ''}
           </div>`,
-        onSubmit(f) { closeDialog(); applyImport(trips, f.mode); }
+        onSubmit(f) { closeDialog(); applyImport(trips, f.mode, omitted); }
       });
     }
 
-    function applyImport(trips, mode) {
+    function applyImport(trips, mode, omitted) {
       closeDialog();
       removeWithUndo(`${plural(trips.length, 'Reise', 'Reisen')} importiert`, () => {
         if (mode === 'replace') { state.trips = trips; return; }
@@ -2182,7 +2253,7 @@ ${JSON.stringify([example], null, 2)}`;
           const i = state.trips.findIndex((x) => x.id === t.id);
           if (i < 0) state.trips.push(t);
           else if (mode === 'copy') state.trips.push({ ...t, id: uid(), title: `${tripName(t)} (Kopie)` });
-          else state.trips[i] = t;
+          else state.trips[i] = keepOmitted(t, state.trips[i], omitted);
         }
       });
     }
@@ -2207,8 +2278,9 @@ ${JSON.stringify([example], null, 2)}`;
       'trip-delete': (el) => deleteTrip(byId(state.trips, el.dataset.id)),
       'trip-send': () => share(tripExport()),
       'trip-download': () => download(tripExport()),
-      'all-send': () => share(exportData(state.trips, 'backup')),
-      'all-download': () => download(exportData(state.trips, 'backup')),
+      async 'all-send'() { if (await share(exportData(state.trips, 'backup'))) { setBackupInfo({ at: Date.now() }); render(); } },
+      'all-download'() { download(exportData(state.trips, 'backup')); setBackupInfo({ at: Date.now() }); render(); },
+      'backup-later'() { setBackupInfo({ later: Date.now() + 14 * 864e5 }); render(); },
       'booking-new': (el, t) => bookingForm(t, null, el.dataset.type),
       'booking-edit': (el, t) => bookingForm(t, byId(t.bookings, el.dataset.id)),
       'activity-new': (el, t) => activityForm(t, null, el.dataset.date),
@@ -2227,7 +2299,7 @@ ${JSON.stringify([example], null, 2)}`;
       'weather-place': (_, t) => weatherPlaceForm(t),
       taxi: (_, t) => taxiPick(t),
       async 'taxi-show'(el, t) {
-        const h = byId(t.hotels, el.dataset.id);
+        const h = byId(hotelCards(t), el.dataset.id);
         if (dialog.open) {
           /* Das Aufräumen des Auswahldialogs abwarten, sonst leert es die Karte */
           const closed = new Promise((done) => dialog.addEventListener('close', done, { once: true }));
@@ -2238,7 +2310,7 @@ ${JSON.stringify([example], null, 2)}`;
       },
       explore(el, t) { chosenPlace[t.id] = 'h-' + el.dataset.id; location.hash = `#/reise/${t.id}/entdecken`; },
       'hotel-new': (_, t) => hotelForm(t),
-      'hotel-edit': (el, t) => hotelForm(t, byId(t.hotels, el.dataset.id)),
+      'hotel-edit': (el, t) => hotelForm(t, byId(hotelCards(t), el.dataset.id)),
       calendar: (_, t) => calendarDialog(t),
       'calendar-send': (_, t) => { const data = calendarExport(t); if (data) share(data); },
       'calendar-download': (_, t) => { const data = calendarExport(t); if (data) download(data); },
@@ -2246,10 +2318,6 @@ ${JSON.stringify([example], null, 2)}`;
         const b = byId(t.bookings, el.dataset.id);
         const code = b.to.match(/\b[A-Z]{3}\b/);
         removeWithUndo('Flug übernommen', () => Object.assign(t.transfer, { airport: (code ? code[0] : b.to).slice(0, BOUND.transfer.airport), time: b.end || t.transfer.time }));
-      },
-      'take-stay'(el, t) {
-        const b = byId(t.bookings, el.dataset.id);
-        removeWithUndo('Unterkunft übernommen', () => t.hotels.push({ id: uid(), name: b.title, address: b.address, localAddress: '', phone: '', booking: b.id }));
       },
       'doc-new': (_, t) => docForm(t),
       'doc-edit': (el, t) => docForm(t, byId(t.docs, el.dataset.id)),
@@ -2327,8 +2395,11 @@ ${JSON.stringify([example], null, 2)}`;
           const box = $('.form-error', form);
           box.textContent = problem[0];
           box.hidden = false;
-          form.elements[problem[1]].focus();
-          box.scrollIntoView({ block: 'nearest' });
+          const el = form.elements[problem[1]];
+          el.setAttribute('aria-invalid', 'true');
+          el.addEventListener('input', () => { el.removeAttribute('aria-invalid'); box.hidden = true; }, { once: true });
+          el.focus({ preventScroll: true });
+          el.scrollIntoView({ block: 'center' });
         }
       }
     });

@@ -287,6 +287,20 @@ a.stat:focus-visible { outline-offset: -3px; }
 .day-empty { color: var(--muted); }
 .day-route { margin-top: 10px; }
 .day-route .btn { padding: 6px 14px; font-size: .875rem; }
+.diary-entry { margin-top: 10px; padding: 12px 14px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-s) var(--radius-s) 0; background: var(--surface); }
+.diary-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.diary-text + .photos, .dialog .photos { margin-top: 12px; }
+.photos button { padding: 0; border: 0; border-radius: var(--radius-s); overflow: hidden; background: var(--surface-2); aspect-ratio: 1; }
+.photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-add { position: relative; margin: 14px 0 10px; overflow: hidden; }
+.photo-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.photo-add:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.photo-big { display: block; max-width: 100%; max-height: 62dvh; margin: 0 auto 14px; border-radius: var(--radius-s); }
+.phrases { margin: 8px 0 14px; }
+.phrases li { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.phrases li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.phrase { font-size: 1.1875rem; font-weight: 600; line-height: 1.4; }
 .head-side { align-items: center; gap: 8px 16px; }
 .cal-hint { margin-top: 14px; }
 
@@ -428,6 +442,15 @@ textarea.low { min-height: 68px; }
 .tour .row { margin-top: auto; }
 .tour .btn { padding: 6px 14px; font-size: .875rem; }
 .tour-foot { margin-top: 14px; }
+#must { margin-top: 12px; }
+#must > .btn { margin: 10px 0; }
+.must { margin: 8px 0 14px; }
+.must li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; }
+.must li + li { border-top: 1px solid var(--line); }
+.must li > div { flex: 1; min-width: 0; }
+.must li a { font-weight: 600; overflow-wrap: anywhere; }
+.must-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.must-more { margin-bottom: 10px; }
 .btn:disabled { opacity: .6; cursor: default; }
 .tip-cat { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; }
 .section-head + .tip-cat { margin-top: 0; }
@@ -554,7 +577,7 @@ input[type=date], input[type=time], input[type=datetime-local] { -webkit-appeara
   .day-head > .btn { grid-area: 1 / 3; }
   .day > .list, .day > .day-empty { grid-area: 1 / 2; }
   .day-empty { padding-top: 10px; }
-  .day > .day-route { grid-area: 2 / 2; }
+  .day > .day-more { grid-area: 2 / 2; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -563,4 +586,32 @@ input[type=date], input[type=time], input[type=datetime-local] { -webkit-appeara
   .contours { transition: stroke-opacity .2s; }
   .dialog[open] { animation: rise .2s ease-out; }
   @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+}
+
+/* --- Reise als PDF -------------------------------------------------------- */
+
+#print { display: none; }
+@media print {
+  @page { margin: 16mm 15mm; }
+  :root, [data-theme="dark"], [data-theme="light"] { color-scheme: light; --ink: #13202b; --muted: #566573; --line: #cfd5da; }
+  body { background: #fff; color: #13202b; font-size: 10.5pt; min-height: 0; }
+  body > *:not(#print) { display: none !important; }
+  #print { display: block; }
+  #print header { margin-bottom: 16pt; padding-bottom: 10pt; border-bottom: 2pt solid #0b5f68; }
+  #print h1 { font-size: 24pt; }
+  #print h2 { margin: 18pt 0 8pt; font-size: 15pt; color: #0b5f68; break-after: avoid; }
+  #print h3 { margin: 0 0 3pt; font-size: 11.5pt; break-after: avoid; }
+  #print h3 small { color: var(--muted); font-weight: 400; }
+  #print table { width: 100%; border-collapse: collapse; }
+  #print th { width: 34mm; padding: 2pt 8pt 2pt 0; color: var(--muted); font-weight: 500; text-align: left; vertical-align: top; }
+  #print td { padding: 2pt 0; vertical-align: top; overflow-wrap: anywhere; white-space: pre-line; }
+  #print tr, #print .p-block { break-inside: avoid; }
+  #print .p-block, #print .p-day { margin-bottom: 10pt; }
+  #print .p-day { padding-top: 7pt; border-top: 1px solid var(--line); }
+  #print .p-muted { color: var(--muted); }
+  #print .p-sum { width: 32mm; text-align: right; white-space: nowrap; }
+  #print .pre { margin-top: 6pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #print .p-diary { padding-left: 8pt; border-left: 2pt solid #0b5f68; }
+  #print .p-photos { display: flex; flex-wrap: wrap; gap: 6pt; margin-top: 6pt; }
+  #print .p-photos img { max-width: 57mm; max-height: 57mm; border-radius: 3pt; break-inside: avoid; }
 }

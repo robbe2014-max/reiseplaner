@@ -14,7 +14,7 @@ if (typeof window === 'undefined') {
      Netz und greift nur ohne (oder bei sehr langsamem) Netz auf den
      Zwischenspeicher zurück. Reisedaten werden hier nie berührt.
      ------------------------------------------------------------------------ */
-  const CACHE = 'reiseplaner-v9';
+  const CACHE = 'reiseplaner-v10';
   const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json'];
 
   self.addEventListener('install', (event) => {
@@ -62,8 +62,9 @@ if (typeof window === 'undefined') {
   (() => {
     const STORE_KEY = 'reiseplaner.data';
     const THEME_KEY = 'reiseplaner.theme';
-    const DATA_VERSION = 5;
+    const DATA_VERSION = 6;
     const WEATHER_KEY = 'reiseplaner.wetter';
+    const PHOTO_KEY = 'reiseplaner.fotos-weg';
     const TOUR_KEY = 'reiseplaner.touren';
     const SAFETY_PREFIX = 'reiseplaner.data.vor-v';
     const BACKUP_KEY = 'reiseplaner.sicherung';
@@ -119,6 +120,11 @@ if (typeof window === 'undefined') {
       'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
       'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
       'route': '<path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/><circle cx="18" cy="19" r="3"/><circle cx="6" cy="5" r="3"/>',
+      'volume-2': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+      'camera': '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
+      'book-open': '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>',
+      'printer': '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+      'languages': '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
       'pill': '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7"/><path d="m8.5 8.5 7 7"/>'
     };
 
@@ -237,6 +243,44 @@ if (typeof window === 'undefined') {
     ];
 
     const CHECKLIST_TEMPLATE = ['Reisepass / Ausweis noch gültig?', 'Visum und Einreiseregeln prüfen', 'eSIM / Roaming einrichten', 'Reiseadapter einpacken', 'Online-Check-in erledigen', 'Tickets und PDFs offline speichern', 'Offline-Karte in Google Maps laden', 'Kreditkarte und etwas Bargeld bereitlegen'];
+
+    /* --- Sprachhilfe ------------------------------------------------------------
+       Fest eingebaut, damit sie auch ohne Internet da ist. Reihenfolge wie PHRASES_DE,
+       Aussprache in Klammern nur bei anderen Schriften ([Text, Aussprache]). */
+    const PHRASES_DE = ['Hallo', 'Danke', 'Bitte', 'Ja', 'Nein', 'Entschuldigung', 'Sprechen Sie Englisch?', 'Ich verstehe nicht.', 'Wo ist die Toilette?', 'Wie viel kostet das?', 'Die Rechnung, bitte.', 'Ein Wasser, bitte.', 'Ich esse kein Fleisch.', 'Ich habe eine Allergie.', 'Hilfe!', 'Ich brauche einen Arzt.', 'Rufen Sie bitte die Polizei!'];
+    const LANGUAGES = {
+      en: ['Englisch', 'en-GB', ['Hello', 'Thank you', 'Please', 'Yes', 'No', 'Excuse me', 'Do you speak English?', 'I don’t understand.', 'Where is the toilet?', 'How much is this?', 'The bill, please.', 'A water, please.', 'I don’t eat meat.', 'I have an allergy.', 'Help!', 'I need a doctor.', 'Please call the police!']],
+      es: ['Spanisch', 'es-ES', ['Hola', 'Gracias', 'Por favor', 'Sí', 'No', 'Perdón', '¿Habla inglés?', 'No entiendo.', '¿Dónde está el baño?', '¿Cuánto cuesta?', 'La cuenta, por favor.', 'Un agua, por favor.', 'No como carne.', 'Tengo una alergia.', '¡Socorro!', 'Necesito un médico.', '¡Llame a la policía, por favor!']],
+      fr: ['Französisch', 'fr-FR', ['Bonjour', 'Merci', 'S’il vous plaît', 'Oui', 'Non', 'Excusez-moi', 'Parlez-vous anglais ?', 'Je ne comprends pas.', 'Où sont les toilettes ?', 'Combien ça coûte ?', 'L’addition, s’il vous plaît.', 'Une eau, s’il vous plaît.', 'Je ne mange pas de viande.', 'J’ai une allergie.', 'Au secours !', 'J’ai besoin d’un médecin.', 'Appelez la police, s’il vous plaît !']],
+      it: ['Italienisch', 'it-IT', ['Buongiorno', 'Grazie', 'Per favore', 'Sì', 'No', 'Mi scusi', 'Parla inglese?', 'Non capisco.', 'Dov’è il bagno?', 'Quanto costa?', 'Il conto, per favore.', 'Un’acqua, per favore.', 'Non mangio carne.', 'Ho un’allergia.', 'Aiuto!', 'Ho bisogno di un medico.', 'Chiami la polizia, per favore!']],
+      pt: ['Portugiesisch', 'pt-PT', ['Olá', ['Obrigado / Obrigada', 'Obrigado sagt ein Mann, Obrigada eine Frau'], 'Por favor', 'Sim', 'Não', 'Com licença', 'Fala inglês?', 'Não entendo.', 'Onde fica a casa de banho?', 'Quanto custa?', 'A conta, por favor.', 'Uma água, por favor.', 'Não como carne.', 'Tenho uma alergia.', 'Socorro!', 'Preciso de um médico.', 'Chame a polícia, por favor!']],
+      br: ['Portugiesisch (Brasilien)', 'pt-BR', ['Olá', ['Obrigado / Obrigada', 'Obrigado sagt ein Mann, Obrigada eine Frau'], 'Por favor', 'Sim', 'Não', 'Com licença', 'Você fala inglês?', 'Não entendo.', 'Onde fica o banheiro?', 'Quanto custa?', 'A conta, por favor.', 'Uma água, por favor.', 'Não como carne.', 'Tenho uma alergia.', 'Socorro!', 'Preciso de um médico.', 'Chame a polícia, por favor!']],
+      nl: ['Niederländisch', 'nl-NL', ['Hallo', 'Dank u wel', 'Alstublieft', 'Ja', 'Nee', 'Pardon', 'Spreekt u Engels?', 'Ik begrijp het niet.', 'Waar is het toilet?', 'Hoeveel kost dit?', 'De rekening, alstublieft.', 'Een water, alstublieft.', 'Ik eet geen vlees.', 'Ik heb een allergie.', 'Help!', 'Ik heb een dokter nodig.', 'Bel de politie, alstublieft!']],
+      da: ['Dänisch', 'da-DK', ['Hej', 'Tak', 'Vær så venlig', 'Ja', 'Nej', 'Undskyld', 'Taler du engelsk?', 'Jeg forstår det ikke.', 'Hvor er toilettet?', 'Hvad koster det?', 'Regningen, tak.', 'Et glas vand, tak.', 'Jeg spiser ikke kød.', 'Jeg har en allergi.', 'Hjælp!', 'Jeg har brug for en læge.', 'Ring til politiet!']],
+      sv: ['Schwedisch', 'sv-SE', ['Hej', 'Tack', 'Snälla', 'Ja', 'Nej', 'Ursäkta', 'Talar du engelska?', 'Jag förstår inte.', 'Var är toaletten?', 'Vad kostar det?', 'Notan, tack.', 'Ett vatten, tack.', 'Jag äter inte kött.', 'Jag har en allergi.', 'Hjälp!', 'Jag behöver en läkare.', 'Ring polisen!']],
+      no: ['Norwegisch', 'nb-NO', ['Hei', 'Takk', 'Vær så snill', 'Ja', 'Nei', 'Unnskyld', 'Snakker du engelsk?', 'Jeg forstår ikke.', 'Hvor er toalettet?', 'Hva koster det?', 'Regningen, takk.', 'Et glass vann, takk.', 'Jeg spiser ikke kjøtt.', 'Jeg har en allergi.', 'Hjelp!', 'Jeg trenger en lege.', 'Ring politiet!']],
+      pl: ['Polnisch', 'pl-PL', ['Dzień dobry', 'Dziękuję', 'Proszę', 'Tak', 'Nie', 'Przepraszam', 'Czy mówi pan / pani po angielsku?', 'Nie rozumiem.', 'Gdzie jest toaleta?', 'Ile to kosztuje?', 'Poproszę rachunek.', 'Poproszę wodę.', 'Nie jem mięsa.', 'Mam alergię.', 'Pomocy!', 'Potrzebuję lekarza.', 'Proszę wezwać policję!']],
+      cs: ['Tschechisch', 'cs-CZ', ['Dobrý den', 'Děkuji', 'Prosím', 'Ano', 'Ne', 'Promiňte', 'Mluvíte anglicky?', 'Nerozumím.', 'Kde je toaleta?', 'Kolik to stojí?', 'Účet, prosím.', 'Vodu, prosím.', 'Nejím maso.', 'Mám alergii.', 'Pomoc!', 'Potřebuji lékaře.', 'Zavolejte prosím policii!']],
+      hu: ['Ungarisch', 'hu-HU', ['Jó napot', 'Köszönöm', 'Kérem', 'Igen', 'Nem', 'Elnézést', 'Beszél angolul?', 'Nem értem.', 'Hol van a vécé?', 'Mennyibe kerül?', 'A számlát, kérem.', 'Egy vizet kérek.', 'Nem eszem húst.', 'Allergiás vagyok.', 'Segítség!', 'Orvosra van szükségem.', 'Kérem, hívja a rendőrséget!']],
+      hr: ['Kroatisch', 'hr-HR', ['Dobar dan', 'Hvala', 'Molim', 'Da', 'Ne', 'Oprostite', 'Govorite li engleski?', 'Ne razumijem.', 'Gdje je WC?', 'Koliko to košta?', 'Račun, molim.', 'Vodu, molim.', 'Ne jedem meso.', 'Imam alergiju.', 'Upomoć!', 'Trebam liječnika.', 'Molim vas, zovite policiju!']],
+      tr: ['Türkisch', 'tr-TR', ['Merhaba', 'Teşekkür ederim', 'Lütfen', 'Evet', 'Hayır', 'Pardon', 'İngilizce biliyor musunuz?', 'Anlamıyorum.', 'Tuvalet nerede?', 'Bu ne kadar?', 'Hesap, lütfen.', 'Bir su, lütfen.', 'Et yemiyorum.', 'Alerjim var.', 'İmdat!', 'Doktora ihtiyacım var.', 'Lütfen polisi arayın!']],
+      el: ['Griechisch', 'el-GR', [['Γεια σας', 'ja sas'], ['Ευχαριστώ', 'efcharistó'], ['Παρακαλώ', 'parakaló'], ['Ναι', 'nä (heißt Ja!)'], ['Όχι', 'óchi'], ['Συγγνώμη', 'signómi'], ['Μιλάτε αγγλικά;', 'miláte angliká?'], ['Δεν καταλαβαίνω.', 'den katalavéno'], ['Πού είναι η τουαλέτα;', 'pu íne i tualéta?'], ['Πόσο κοστίζει;', 'póso kostísi?'], ['Τον λογαριασμό, παρακαλώ.', 'ton logariasmó, parakaló'], ['Ένα νερό, παρακαλώ.', 'éna neró, parakaló'], ['Δεν τρώω κρέας.', 'den tróo kréas'], ['Έχω αλλεργία.', 'écho allergía'], ['Βοήθεια!', 'voíthia!'], ['Χρειάζομαι γιατρό.', 'chriásome jatró'], ['Καλέστε την αστυνομία, παρακαλώ!', 'kaléste tin astinomía, parakaló!']]],
+      th: ['Thailändisch', 'th-TH', [['สวัสดี', 'sawat-dii'], ['ขอบคุณ', 'khop khun'], ['กรุณา', 'karuna'], ['ใช่', 'tschai'], ['ไม่ใช่', 'mai tschai'], ['ขอโทษ', 'kho thot'], ['คุณพูดภาษาอังกฤษได้ไหม', 'khun phuut phaasaa angkrit dai mai?'], ['ฉันไม่เข้าใจ', 'tschan mai khao tschai'], ['ห้องน้ำอยู่ที่ไหน', 'hong naam juu thii nai?'], ['ราคาเท่าไหร่', 'raakhaa thao rai?'], ['เช็คบิลด้วย', 'tschek bin duai'], ['ขอน้ำเปล่า', 'kho naam plao'], ['ฉันไม่กินเนื้อสัตว์', 'tschan mai kin nüa sat'], ['ฉันเป็นภูมิแพ้', 'tschan pen phuum phää'], ['ช่วยด้วย!', 'tschuai duai!'], ['ฉันต้องการหมอ', 'tschan tong kaan moo'], ['กรุณาเรียกตำรวจ!', 'karuna riak tamruat!']]],
+      vi: ['Vietnamesisch', 'vi-VN', ['Xin chào', 'Cảm ơn', 'Làm ơn', 'Vâng', 'Không', 'Xin lỗi', 'Bạn có nói tiếng Anh không?', 'Tôi không hiểu.', 'Nhà vệ sinh ở đâu?', 'Cái này bao nhiêu tiền?', 'Làm ơn tính tiền.', 'Cho tôi một chai nước.', 'Tôi không ăn thịt.', 'Tôi bị dị ứng.', 'Cứu tôi với!', 'Tôi cần bác sĩ.', 'Làm ơn gọi cảnh sát!']],
+      id: ['Indonesisch', 'id-ID', ['Halo', 'Terima kasih', 'Tolong', 'Ya', 'Tidak', 'Permisi', 'Apakah Anda bisa berbahasa Inggris?', 'Saya tidak mengerti.', 'Di mana toilet?', 'Berapa harganya?', 'Minta bon, terima kasih.', 'Minta air putih.', 'Saya tidak makan daging.', 'Saya punya alergi.', 'Tolong!', 'Saya butuh dokter.', 'Tolong panggil polisi!']],
+      ms: ['Malaiisch', 'ms-MY', ['Helo', 'Terima kasih', 'Tolong', 'Ya', 'Tidak', 'Maafkan saya', 'Bolehkah anda bercakap bahasa Inggeris?', 'Saya tidak faham.', 'Di mana tandas?', 'Berapa harganya?', 'Minta bil.', 'Minta air kosong.', 'Saya tidak makan daging.', 'Saya ada alahan.', 'Tolong!', 'Saya perlukan doktor.', 'Tolong panggil polis!']],
+      ja: ['Japanisch', 'ja-JP', [['こんにちは', 'konnichiwa'], ['ありがとうございます', 'arigatō gozaimasu'], ['お願いします', 'onegai shimasu'], ['はい', 'hai'], ['いいえ', 'iie'], ['すみません', 'sumimasen'], ['英語を話せますか？', 'eigo o hanasemasu ka?'], ['わかりません。', 'wakarimasen'], ['トイレはどこですか？', 'toire wa doko desu ka?'], ['いくらですか？', 'ikura desu ka?'], ['お会計をお願いします。', 'okaikei o onegai shimasu'], ['お水をください。', 'omizu o kudasai'], ['肉は食べません。', 'niku wa tabemasen'], ['アレルギーがあります。', 'arerugī ga arimasu'], ['助けて！', 'tasukete!'], ['医者が必要です。', 'isha ga hitsuyō desu'], ['警察を呼んでください！', 'keisatsu o yonde kudasai!']]],
+      zh: ['Chinesisch', 'zh-CN', [['你好', 'nǐ hǎo'], ['谢谢', 'xièxie'], ['请', 'qǐng'], ['是', 'shì'], ['不是', 'bú shì'], ['不好意思', 'bù hǎoyìsi'], ['您会说英语吗？', 'nín huì shuō yīngyǔ ma?'], ['我听不懂。', 'wǒ tīng bu dǒng'], ['洗手间在哪里？', 'xǐshǒujiān zài nǎlǐ?'], ['这个多少钱？', 'zhège duōshao qián?'], ['请买单。', 'qǐng mǎidān'], ['请给我一杯水。', 'qǐng gěi wǒ yì bēi shuǐ'], ['我不吃肉。', 'wǒ bù chī ròu'], ['我过敏。', 'wǒ guòmǐn'], ['救命！', 'jiùmìng!'], ['我需要医生。', 'wǒ xūyào yīshēng'], ['请叫警察！', 'qǐng jiào jǐngchá!']]],
+      ko: ['Koreanisch', 'ko-KR', [['안녕하세요', 'annyeonghaseyo'], ['감사합니다', 'gamsahamnida'], ['부탁합니다', 'butakhamnida'], ['네', 'ne'], ['아니요', 'aniyo'], ['실례합니다', 'sillyehamnida'], ['영어 하세요?', 'yeongeo haseyo?'], ['이해하지 못했어요.', 'ihaehaji mothaesseoyo'], ['화장실이 어디예요?', 'hwajangsiri eodiyeyo?'], ['얼마예요?', 'eolmayeyo?'], ['계산서 주세요.', 'gyesanseo juseyo'], ['물 주세요.', 'mul juseyo'], ['저는 고기를 안 먹어요.', 'jeoneun gogireul an meogeoyo'], ['알레르기가 있어요.', 'allereugiga isseoyo'], ['도와주세요!', 'dowajuseyo!'], ['의사가 필요해요.', 'uisaga piryohaeyo'], ['경찰을 불러 주세요!', 'gyeongchareul bulleo juseyo!']]],
+      ar: ['Arabisch', 'ar', [['مرحبا', 'marhaban'], ['شكرا', 'schukran'], ['من فضلك', 'min fadlak'], ['نعم', 'naam'], ['لا', 'la'], ['عفوا', 'afwan'], ['هل تتكلم الإنجليزية؟', 'hal tatakallam al-indschlisija?'], ['لا أفهم.', 'la afham'], ['أين الحمام؟', 'ayna l-hammam?'], ['بكم هذا؟', 'bikam hatha?'], ['الحساب من فضلك.', 'al-hisab min fadlak'], ['ماء من فضلك.', 'maa min fadlak'], ['لا آكل اللحم.', 'la akul al-lahm'], ['عندي حساسية.', 'indi hassasija'], ['النجدة!', 'an-nadschda!'], ['أحتاج إلى طبيب.', 'ahtadsch ila tabib'], ['اتصل بالشرطة من فضلك!', 'ittasil bisch-schurta min fadlak!']]]
+    };
+    /* Vorauswahl nach der Zeitzone am Zielort */
+    const LANGUAGE_BY_ZONE = [
+      [/Tokyo/, 'ja'], [/Bangkok/, 'th'], [/Ho_Chi_Minh|Saigon/, 'vi'], [/Jakarta|Makassar|Pontianak|Jayapura/, 'id'], [/Kuala_Lumpur|Kuching/, 'ms'], [/Seoul/, 'ko'], [/Shanghai|Urumqi|Taipei/, 'zh'],
+      [/Dubai|Cairo|Casablanca|Tunis|Amman|Muscat|Qatar|Riyadh/, 'ar'], [/Istanbul/, 'tr'], [/Athens|Nicosia/, 'el'], [/Zagreb|Sarajevo|Belgrade/, 'hr'], [/Prague/, 'cs'], [/Warsaw/, 'pl'], [/Budapest/, 'hu'],
+      [/Rome|Vatican|San_Marino/, 'it'], [/Paris|Monaco/, 'fr'], [/Lisbon|Madeira|Azores/, 'pt'], [/Sao_Paulo|Bahia|Fortaleza|Recife|Manaus/, 'br'], [/Amsterdam/, 'nl'], [/Copenhagen/, 'da'], [/Stockholm/, 'sv'], [/Oslo/, 'no'],
+      [/Madrid|Canary|Ceuta|Argentina|Buenos_Aires|Lima|Bogota|Santiago|Mexico_City|Cancun|Tijuana|Costa_Rica|Havana|Santo_Domingo|Panama|Montevideo|Guayaquil|La_Paz|Guatemala|Asuncion|Caracas/, 'es']
+    ];
 
     /* --- HTML sicher zusammensetzen ----------------------------------------
        Werte in html`…` werden immer maskiert. So kann auch eine importierte
@@ -418,6 +462,9 @@ if (typeof window === 'undefined') {
         })),
         /* Abweichender Ort für die Vorhersage, sonst gilt das Reiseziel */
         weatherPlace: text(t.weatherPlace),
+        /* Sprache der Sprachhilfe, leer = nach Zeitzone */
+        language: Object.hasOwn(LANGUAGES, t.language) ? t.language : '',
+        diary: list(t.diary).filter((x, i, all) => isDate(x.date) && text(x.text, 5000) && all.findIndex((y) => y.date === x.date) === i).map((x) => ({ date: x.date, text: text(x.text, 5000) })),
         transfer: { ...boundGroup('transfer', t.transfer), time: isDateTime(obj(t.transfer).time) ? t.transfer.time : '' },
         /* Bis Version 4 gab es genau ein Hotel (t.hotel), es wird zum ersten Eintrag der Liste.
            booking verweist auf die Unterkunft, aus der die Karte übernommen wurde. */
@@ -903,6 +950,7 @@ if (typeof window === 'undefined') {
         requestWeather(trip);
         paintWeather();
       }
+      if (trip && tab === 'tagesplan') paintPhotos();
     }
 
     function viewHome() {
@@ -1082,7 +1130,8 @@ if (typeof window === 'undefined') {
         <div class="page-head">
           <h1>Tagesplan</h1>
           <div class="row head-side"><p class="muted">${t.activities.length ? `${done} von ${t.activities.length} erledigt` : plural(days.length, 'Tag', 'Tage')}</p>
-            <button class="btn" id="calendar" data-action="calendar">${icon('calendar-plus')} In Kalender</button></div>
+            <button class="btn" id="calendar" data-action="calendar">${icon('calendar-plus')} In Kalender</button>
+            <button class="btn" id="pdf" data-action="pdf">${icon('printer')} PDF</button></div>
         </div>
         <div class="day-strip" role="group" aria-label="Zu einem Tag springen">
           ${days.map((d) => html`<button class="day-chip${d === today() ? ' today' : ''}" data-action="day-jump" data-date="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}"><span>${fmt(d, { weekday: 'short' })}</span><b class="num">${Number(d.slice(8))}</b></button>`)}
@@ -1109,7 +1158,8 @@ if (typeof window === 'undefined') {
 
     function dayRoute(t, d) {
       const urls = dayRoutes(t, d);
-      return urls.length ? html`<div class="row day-route">${urls.map((url, i) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} ${urls.length > 1 ? `Tagesroute, Teil ${i + 1}` : 'Tagesroute'}</a>`)}</div>` : '';
+      return html`<div class="day-more">${diaryPreview(t, d)}<div class="row day-route">${urls.map((url, i) => html`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${icon('route')} ${urls.length > 1 ? `Tagesroute, Teil ${i + 1}` : 'Tagesroute'}</a>`)}
+        <button class="btn" id="diary-${d}" data-action="diary" data-date="${d}" aria-label="Tagebuch vom ${fmt(d, { day: 'numeric', month: 'long' })}">${icon('book-open')} Tagebuch</button></div></div>`;
     }
 
     const checkbox = (id, checked, action, label) => html`<span class="check"><input type="checkbox" id="${id}" data-change="${action}"${checked ? new Safe(' checked') : ''}${label ? html` aria-label="${label}"` : ''}>${icon('check')}</span>`;
@@ -1288,7 +1338,8 @@ if (typeof window === 'undefined') {
       return html`
         <div class="page-head">
           <h1>Anreise & Notfall</h1>
-          <button class="btn primary" id="taxi-open" data-action="taxi">${icon('car')} Taxi-Karte anzeigen</button>
+          <div class="row"><button class="btn primary" id="taxi-open" data-action="taxi">${icon('car')} Taxi-Karte anzeigen</button>
+            <button class="btn" id="phrases-open" data-action="phrases">${icon('languages')} Sprachhilfe</button></div>
         </div>
         <div id="calls">${callButtons(t)}</div>
         <p class="muted small autosave">Eingaben werden sofort gespeichert und sind auch ohne Internet da.</p>
@@ -1402,6 +1453,10 @@ if (typeof window === 'undefined') {
           ${t.tips.length ? html`<p class="muted num">${visited} von ${t.tips.length} besucht</p>` : ''}
         </div>
         <section>
+          <h2>Must-sees für deine Reisetage</h2>
+          <div id="must">${mustView(t)}</div>
+        </section>
+        <section class="section">
           <h2>Sofort entdecken</h2>
           <p class="muted wrap-any">Öffnet die passende Suche in Google Maps ${spot.address ? html`rund um <b>${spot.label}</b> (${spot.address})` : `für ${spot.place}`}.</p>
           ${spots.length > 1 ? html`<div class="row places" role="group" aria-label="Ort für die Suche">${spots.map((x, i) => html`<button class="btn" id="place-${i}" data-action="place" data-place="${x.key}" aria-pressed="${x === spot || x.key === spot.key}">${icon(x.address ? 'bed-double' : 'map-pin')} ${x.label}</button>`)}</div>` : ''}
@@ -1637,6 +1692,175 @@ if (typeof window === 'undefined') {
       const { trip } = route();
       const box = $('#tours');
       if (trip && box) box.innerHTML = toursView(trip);
+      if (trip && $('#must')) $('#must').innerHTML = mustView(trip);
+    }
+
+    /* --- Must-sees für den Reisezeitraum --------------------------------------------
+       Für Städte in MUST_SEES gibt es eine von Hand geprüfte Liste (Stand Dezember 2026), überall sonst
+       die am häufigsten verlinkten Wikipedia-Sehenswürdigkeiten der Stadt.
+       when: m = vormittags, e = abends, d = ganzer Tag. days: geöffnete Wochentage (0 = Sonntag). */
+    const MUST_SEES = [{
+      match: /bangkok|krung thep/i,
+      sights: [
+        { name: 'Großer Palast & Wat Phra Kaeo', maps: 'Grand Palace', also: ['grand palace', 'großer palast', 'königspalast', 'wat phra ka'], when: 'm', about: 'Der frühere Königspalast mit dem Tempel des Smaragd-Buddhas. Täglich ab 8:30 Uhr, letzter Einlass 15:30 Uhr. An Tagen mit königlichen Zeremonien geschlossen. Schultern und Knie bedecken.', lat: 13.7500, lon: 100.4914 },
+        { name: 'Wat Pho', also: ['liegender buddha', 'reclining buddha'], about: 'Tempel des riesigen liegenden Buddhas, zu Fuß vom Großen Palast erreichbar.', lat: 13.7465, lon: 100.4930 },
+        { name: 'Wat Arun', also: ['tempel der morgenröte', 'temple of dawn'], about: 'Der Tempel der Morgenröte am anderen Flussufer, mit der Fähre ab Tha Tien. Schließt gegen 18 Uhr.', lat: 13.7437, lon: 100.4889 },
+        { name: 'Chinatown (Yaowarat)', maps: 'Yaowarat Road', also: ['chinatown', 'yaowarat'], when: 'e', about: 'Garküchen und Leuchtreklamen, richtig los geht es erst nach Einbruch der Dunkelheit.', lat: 13.7406, lon: 100.5095 },
+        { name: 'Chatuchak-Wochenendmarkt', maps: 'Chatuchak Weekend Market', also: ['chatuchak', 'jatujak'], days: [6, 0], when: 'm', about: 'Einer der größten Märkte der Welt. Samstag und Sonntag, etwa 9 bis 18 Uhr.', lat: 13.7999, lon: 100.5500 },
+        { name: 'Jim-Thompson-Haus', maps: 'Jim Thompson House Museum', also: ['jim thompson', 'jim-thompson'], about: 'Alte Teakhäuser mit Garten und Kunstsammlung des Seidenhändlers. Täglich 10 bis 17 Uhr.', lat: 13.7493, lon: 100.5283 },
+        { name: 'Wat Saket (Goldener Berg)', maps: 'Wat Saket Golden Mount', also: ['wat saket', 'golden mount', 'goldener berg'], about: 'Tempel auf einem Hügel mit Rundblick über die Altstadt. Täglich 7 bis 19 Uhr.', lat: 13.7538, lon: 100.5067 },
+        { name: 'Wat Traimit (Goldener Buddha)', maps: 'Wat Traimit', also: ['wat traimit', 'goldener buddha', 'golden buddha'], about: 'Große Buddha-Statue aus massivem Gold am Rand von Chinatown. Täglich 8 bis 17 Uhr.', lat: 13.7377, lon: 100.5137 },
+        { name: 'Asiatique The Riverfront', also: ['asiatique'], when: 'e', about: 'Abendlicher Markt mit Restaurants am Fluss. Gratis-Boot ab Sathorn Pier, neben der Station Saphan Taksin.', lat: 13.7045, lon: 100.5031 },
+        { name: 'Lumphini-Park', maps: 'Lumphini Park', also: ['lumphini', 'lumpini'], about: 'Grüne Pause mitten in der Stadt, am See leben große Warane.', lat: 13.7314, lon: 100.5414 },
+        { name: 'Erawan-Schrein', maps: 'Erawan Shrine', also: ['erawan shrine', 'erawan-schrein'], about: 'Viel besuchter Hindu-Schrein zwischen den Einkaufszentren.', lat: 13.7443, lon: 100.5405 },
+        { name: 'Ayutthaya (Tagesausflug)', maps: 'Ayutthaya Historical Park', also: ['ayutthaya'], when: 'd', far: true, about: 'Ruinen der alten Königsstadt, Welterbe rund 80 km nördlich. Mit Zug oder geführter Tour.', lat: 14.3569, lon: 100.5680 },
+        { name: 'Wat Benchamabophit (Marmortempel)', maps: 'Wat Benchamabophit', also: ['benchamabophit', 'marmortempel', 'marble temple'], about: 'Tempel aus weißem Marmor. Täglich 8 bis 17:30 Uhr.', lat: 13.7666, lon: 100.5141 },
+        { name: 'Khao San Road', also: ['khaosan', 'khao san'], when: 'e', about: 'Laute Ausgehmeile der Backpacker mit Bars, Musik und Snacks.', lat: 13.7590, lon: 100.4975 },
+        { name: 'Schwimmender Markt Taling Chan', maps: 'Taling Chan Floating Market', also: ['taling chan'], days: [6, 0], when: 'm', about: 'Kleiner schwimmender Markt am Stadtrand. Samstag und Sonntag, 8 bis 16:30 Uhr.', lat: 13.7766, lon: 100.4563 },
+        { name: 'Nationalmuseum Bangkok', maps: 'Bangkok National Museum', also: ['nationalmuseum', 'national museum'], days: [3, 4, 5, 6, 0], about: 'Kunst und Geschichte Thailands in einem früheren Palast. Montag und Dienstag geschlossen.', lat: 13.7576, lon: 100.4923 },
+        { name: 'Wat Suthat & Riesenschaukel', maps: 'Wat Suthat', also: ['wat suthat', 'riesenschaukel', 'giant swing'], about: 'Ruhiger Tempel mit großen Wandmalereien, davor die rote Riesenschaukel.', lat: 13.7513, lon: 100.5010 }
+      ].map((x) => ({ ...x, kind: '', url: '' }))
+    }];
+    const SLOTS = ['09:00', '13:00', '15:30', '19:00'];
+    const mustChoice = {};
+
+    const mustCities = (t) => weatherPlaces(t);
+    function mustCity(t) {
+      const cities = mustCities(t);
+      return cities.find((c) => c === mustChoice[t.id]) || cities[0];
+    }
+    function mustSights(city) {
+      const own = MUST_SEES.find((x) => x.match.test(city));
+      if (own) return { own: true, sights: own.sights };
+      const found = tourStore[placeKey(city)];
+      if (!found) return null;
+      let museums = 0;
+      return { own: false, sights: found.sights.filter((s) => s.kind !== 'museum' || ++museums <= 4).slice(0, 18) };
+    }
+    const plannedAs = (t, s) => t.activities.find((a) => {
+      const title = `${a.title} ${a.place}`.toLowerCase();
+      return title.includes(s.name.toLowerCase()) || (s.also || []).some((x) => title.includes(x));
+    });
+
+    /* Verteilt die Sehenswürdigkeiten auf freie Tageszeiten. Was schon im Tagesplan steht, bleibt unberührt. */
+    function mustPlan(t, city) {
+      const data = mustSights(city);
+      if (!data) return null;
+      const several = mustCities(t).length > 1;
+      let days = tripDays(t).filter((d) => placesOn(t, d).includes(city));
+      /* An- und Abreisetag bleiben frei, außer die Reise ist sehr kurz */
+      if (days.length > 2) days = days.filter((d) => d !== t.start && d !== t.end);
+      days = days.filter((d) => d >= today()).map((date) => {
+        const taken = SLOTS.map(() => false);
+        const busy = [...t.activities.filter((a) => a.date === date).map((a) => a.time), ...bookingEvents(t, date).map((x) => x.time)];
+        busy.filter(Boolean).forEach((time) => { taken[time < '12:00' ? 0 : time < '15:00' ? 1 : time < '18:00' ? 2 : 3] = true; });
+        busy.filter((time) => !time).forEach(() => { const i = taken.indexOf(false); if (i >= 0) taken[i] = true; });
+        return { date, taken, items: [], weekday: toUTC(date).getUTCDay() };
+      });
+      const open = data.sights.filter((s) => !plannedAs(t, s));
+      const left = new Set(open);
+      const slotsFor = (s) => (s.when === 'm' ? [0] : s.when === 'e' ? [3] : [0, 1, 2]);
+      const slotOn = (day, s) => {
+        if (s.days && !s.days.includes(day.weekday)) return -1;
+        if (s.when === 'd') return day.taken.some((x, i) => x && i < 3) ? -1 : 0;
+        return slotsFor(s).find((i) => !day.taken[i]) ?? -1;
+      };
+      const put = (day, s, i) => {
+        if (s.when === 'd') day.taken[0] = day.taken[1] = day.taken[2] = true;
+        day.taken[i] = true;
+        day.items.push({ s, time: SLOTS[i] });
+        left.delete(s);
+      };
+      const byDay = open.filter((s) => s.when !== 'e');
+      const perDay = Math.max(2, Math.min(3, Math.ceil(byDay.length / Math.max(1, days.length))));
+      /* Zuerst, was nur an bestimmten Wochentagen geöffnet ist */
+      for (const s of open.filter((x) => x.days && x.days.length < 3)) {
+        const day = days.filter((d) => slotOn(d, s) >= 0).sort((a, b) => a.items.length - b.items.length)[0];
+        if (day) put(day, s, slotOn(day, s));
+      }
+      for (const day of days) {
+        /* Der Tag beginnt mit dem Wichtigsten, der Rest liegt möglichst in der Nähe */
+        while (day.items.filter((x) => x.time !== SLOTS[3]).length < perDay) {
+          const seed = day.items[0]?.s;
+          const next = [...left].find((s) => s.when !== 'e' && slotOn(day, s) >= 0 && (!seed || distance(seed, s) < 3));
+          if (!next) break;
+          put(day, next, slotOn(day, next));
+          if (next.when === 'd') break;
+        }
+        if (!day.taken[3] && !day.items.some((x) => x.s.when === 'd')) {
+          const near = day.items[0]?.s;
+          const evening = [...left].filter((s) => s.when === 'e').sort((a, b) => (near ? distance(near, a) - distance(near, b) : 0))[0];
+          if (evening) put(day, evening, 3);
+        }
+      }
+      /* Was übrig ist, kommt auf den Tag, an dem schon etwas am nächsten liegt */
+      for (const s of [...left].filter((x) => x.when !== 'e' && x.when !== 'd')) {
+        const near = (day) => Math.min(99, ...day.items.map((x) => distance(x.s, s)));
+        const day = days.filter((d) => slotOn(d, s) >= 0 && d.items.filter((x) => x.time !== SLOTS[3]).length < perDay && !d.items.some((x) => x.s.when === 'd')).sort((a, b) => near(a) - near(b))[0];
+        if (day) put(day, s, slotOn(day, s));
+      }
+      days.forEach((day) => day.items.sort((a, b) => a.time.localeCompare(b.time)));
+      return { ...data, several, days: days.filter((d) => d.items.length), rest: [...left], planned: data.sights.filter((s) => plannedAs(t, s)) };
+    }
+
+    const mustPlace = (city, s) => `${s.maps || s.name}, ${city}`.slice(0, 300);
+    const mustActivity = (city, s, date, time) => ({ id: uid(), date, time, title: s.name, place: mustPlace(city, s), note: s.about, done: false, url: '', tip: '' });
+    const mustWeekdays = (s) => (s.days ? s.days.map((d) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]).join(', ') : '');
+
+    function mustView(t) {
+      const cities = mustCities(t);
+      const city = mustCity(t);
+      const name = city.split(',')[0];
+      const plan = mustPlan(t, city);
+      const busy = tourBusy === placeKey(city);
+      const error = tourError[placeKey(city)] ? html`<p class="form-error" role="alert">Für ${name}: ${tourError[placeKey(city)].replace('Diese Adresse wurde nicht gefunden. Prüfe sie im Tab „Anreise & Notfall“.', 'Dieser Ort wurde nicht gefunden.')}</p>` : '';
+      const picker = cities.length > 1 ? html`<div class="row places" role="group" aria-label="Stadt für Must-sees">${cities.map((c, i) => html`<button class="btn" id="must-city-${i}" data-action="must-city" data-place="${c}" aria-pressed="${c === city}">${icon('map-pin')} ${c.split(',')[0]}</button>`)}</div>` : '';
+      if (!plan) {
+        return html`${picker}${error}<p class="muted">Sucht die bekanntesten Sehenswürdigkeiten in ${name} und verteilt sie auf deine freien Tage.</p>
+          <button class="btn primary" id="must-load" data-action="must-load"${busy ? new Safe(' disabled') : ''}>${icon('sparkles')} ${busy ? 'Wird gesucht …' : `Must-sees für ${name} vorschlagen`}</button>
+          <p class="muted small">Dafür wird der Ort einmal bei Open-Meteo und bei Wikipedia nachgeschlagen.</p>`;
+      }
+      const count = plan.days.reduce((n, d) => n + d.items.length, 0);
+      const link = (s) => html`<a href="${mapsUrl(mustPlace(city, s))}" target="_blank" rel="noopener noreferrer">${s.name}</a>`;
+      const add = (s, date) => html`<button class="icon-btn" data-action="must-add" data-name="${s.name}" data-date="${date}" aria-label="${s.name} in den Tagesplan">${icon('calendar-plus')}</button>`;
+      return html`${picker}${error}
+        ${count ? html`<p class="muted">${plural(count, 'Vorschlag', 'Vorschläge')} für deine Reise vom ${fmtRange(t.start, t.end)}, auf freie Tageszeiten verteilt. Was du schon geplant hast, bleibt unverändert.</p>
+          <button class="btn primary" id="must-all" data-action="must-all">${icon('calendar-plus')} Alle in den Tagesplan</button>
+          <div class="tours must">${plan.days.map((d) => html`<article class="panel"><h3>${fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+            <ul>${d.items.map(({ s, time }) => html`<li><span class="act-time">${time}</span><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s, d.date)}</li>`)}</ul></article>`)}</div>`
+          : html`<p class="empty">${phase(t) === 'past' ? 'Diese Reise ist schon vorbei.' : plan.rest.length ? 'In deinem Zeitraum ist keine freie Tageszeit mehr übrig. Unten kannst du trotzdem etwas auswählen.' : plan.planned.length ? 'Alle Must-sees stehen schon in deinem Tagesplan.' : 'Hier wurden keine Sehenswürdigkeiten gefunden.'}</p>`}
+        ${plan.rest.length && phase(t) !== 'past' ? html`<details class="must-more"><summary>Wenn noch Zeit ist (${plan.rest.length})</summary><ul class="must">${plan.rest.map((s) => html`<li><div>${link(s)}${s.about ? html`<p class="muted small">${s.about}</p>` : ''}</div>${add(s, '')}</li>`)}</ul></details>` : ''}
+        ${plan.planned.length ? html`<p class="muted small">Schon im Tagesplan: ${plan.planned.map((s) => s.name).join(', ')}</p>` : ''}
+        ${plan.own ? html`<p class="muted small">Auswahl von Claude, Stand Dezember 2026. Öffnungszeiten können sich ändern, prüfe sie kurz vorher.${/bangkok/i.test(city) ? html` Für den Großen Palast hilft die <a href="https://www.royalgrandpalace.th/" target="_blank" rel="noopener noreferrer">offizielle Seite</a>.` : ''}</p>`
+          : html`<p class="muted small">Ausgewählt danach, wie oft Wikipedia sie erwähnt. Öffnungszeiten sind nicht berücksichtigt. Quelle: Wikipedia (<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de" target="_blank" rel="noopener noreferrer">CC BY-SA</a>)</p>`}`;
+    }
+
+    function mustAll(t) {
+      const city = mustCity(t);
+      const plan = mustPlan(t, city);
+      const items = plan.days.flatMap((d) => d.items.map((x) => mustActivity(city, x.s, d.date, x.time)));
+      removeWithUndo(`${plural(items.length, 'Must-see', 'Must-sees')} im Tagesplan`, () => { t.activities.push(...items); });
+    }
+    function mustAdd(t, name, date) {
+      const city = mustCity(t);
+      const plan = mustPlan(t, city);
+      const s = plan.sights.find((x) => x.name === name);
+      if (!s) return;
+      const hit = plan.days.find((d) => d.date === date)?.items.find((x) => x.s === s);
+      if (hit) { removeWithUndo(`${s.name} im Tagesplan`, () => { t.activities.push(mustActivity(city, s, date, hit.time)); }); return; }
+      openDialog({
+        title: s.name,
+        submit: 'In den Tagesplan',
+        body: html`${s.days ? html`<p>Geöffnet: ${mustWeekdays(s)}</p>` : ''}<div class="fields">
+          ${field('Tag', 'date', phase(t) === 'now' ? today() : t.start, { type: 'date', half: true, min: t.start, max: t.end })}
+          ${field('Uhrzeit', 'time', s.when === 'e' ? '19:00' : '10:00', { type: 'time', half: true })}</div>`,
+        onSubmit(f) {
+          if (!isDate(f.date) || f.date < t.start || f.date > t.end) return [`Bitte wähle einen Tag zwischen ${fmtDate(t.start)} und ${fmtDate(t.end)}.`, 'date'];
+          if (s.days && !s.days.includes(toUTC(f.date).getUTCDay())) return [`An diesem Wochentag ist geschlossen. Geöffnet: ${mustWeekdays(s)}.`, 'date'];
+          closeDialog();
+          removeWithUndo(`${s.name} im Tagesplan`, () => { t.activities.push(mustActivity(city, s, f.date, isTime(f.time) ? f.time : '')); });
+        }
+      });
     }
 
     function tourForm(t, id) {
@@ -1830,6 +2054,7 @@ ${JSON.stringify([example], null, 2)}`;
     dialog.addEventListener('close', () => {
       dialog.innerHTML = '';
       onDialogSubmit = onDialogDelete = null;
+      if (diaryDay) { diaryDay = ''; render(); }
       if (dialog.classList.contains('taxi')) {
         dialog.classList.remove('taxi');
         wakeLock?.release().catch(() => {});
@@ -2224,13 +2449,244 @@ ${JSON.stringify([example], null, 2)}`;
         title: 'Reise löschen?',
         submit: 'Reise löschen',
         danger: true,
-        body: html`<p>„${tripName(t)}“ wird mit Tagesplan, Merkliste, Packliste, Buchungen und Ausgaben von diesem Gerät gelöscht.</p>`,
+        body: html`<p>„${tripName(t)}“ wird mit Tagesplan, Tagebuch, Merkliste, Packliste, Buchungen und Ausgaben von diesem Gerät gelöscht.</p>`,
         onSubmit() {
           closeDialog();
           removeWithUndo('Reise gelöscht', () => { state.trips = state.trips.filter((x) => x.id !== t.id); });
           if (location.hash.includes(t.id)) location.hash = '#/';
         }
       });
+    }
+
+    const phraseLanguage = (t) => t.language || (LANGUAGE_BY_ZONE.find(([re]) => re.test(t.timezone)) || [])[1] || 'en';
+    const phraseList = (lang) => LANGUAGES[lang][2].map((x, i) => ({ de: PHRASES_DE[i], text: Array.isArray(x) ? x[0] : x, sound: Array.isArray(x) ? x[1] : '' }));
+
+    function phrasesView(lang) {
+      const code = LANGUAGES[lang][1];
+      const speak = 'speechSynthesis' in window;
+      return html`${phraseList(lang).map((x, i) => html`<li>
+        <div><p class="muted small">${x.de}</p><p class="phrase" lang="${code}" dir="auto">${x.text}</p>${x.sound ? html`<p class="small">${x.sound}</p>` : ''}</div>
+        ${speak ? html`<button type="button" class="icon-btn" data-action="speak" data-index="${i}" aria-label="„${x.de}“ vorlesen">${icon('volume-2')}</button>` : ''}</li>`)}`;
+    }
+    function phrasesDialog(t) {
+      const lang = phraseLanguage(t);
+      openDialog({
+        title: 'Sprachhilfe',
+        cancel: 'Schließen',
+        body: html`<div class="fields">${select('Sprache', 'language', Object.entries(LANGUAGES).sort((a, b) => a[1][0].localeCompare(b[1][0], 'de')).map(([k, x]) => option(k, x[0], lang)))}</div>
+          <ul class="phrases" id="phrases">${phrasesView(lang)}</ul>
+          <p class="muted small">Die Sätze sind auch ohne Internet da. Das Vorlesen hängt von den Stimmen auf deinem Gerät ab. Von Claude übersetzt und nicht von Muttersprachlern geprüft, nutze bei wichtigen Dingen zusätzlich einen Übersetzer.</p>`
+      });
+    }
+    function speak(t, index) {
+      const lang = phraseLanguage(t);
+      const say = new SpeechSynthesisUtterance(phraseList(lang)[index].text.split(' / ')[0]);
+      const code = LANGUAGES[lang][1];
+      const voices = speechSynthesis.getVoices();
+      const voice = voices.find((v) => v.lang.replace('_', '-') === code) || voices.find((v) => v.lang.slice(0, 2) === code.slice(0, 2));
+      if (voices.length && !voice) { toast(`Auf diesem Gerät fehlt eine Stimme für ${LANGUAGES[lang][0]}. Zeig stattdessen den Text.`); return; }
+      say.lang = code;
+      if (voice) say.voice = voice;
+      say.rate = 0.85;
+      speechSynthesis.cancel();
+      speechSynthesis.speak(say);
+    }
+
+    /* --- Reisetagebuch ------------------------------------------------------------
+       Text gehört zur Reise (localStorage). Fotos liegen verkleinert in einer eigenen
+       Datenbank (IndexedDB) und können den Reisedaten deshalb keinen Platz wegnehmen. */
+    const MAX_PHOTOS = 12;
+    const photoUrls = new Map();
+    let photoDb = null;
+    const asPromise = (req) => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
+    function photoStore(mode = 'readonly') {
+      photoDb ||= new Promise((ok, no) => {
+        const req = indexedDB.open('reiseplaner-fotos', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('fotos', { keyPath: 'id' }).createIndex('trip', 'trip');
+        req.onsuccess = () => { req.result.onclose = () => { photoDb = null; }; ok(req.result); };
+        req.onerror = () => no(req.error);
+      });
+      photoDb.catch(() => { photoDb = null; });
+      return photoDb.then((db) => db.transaction('fotos', mode).objectStore('fotos'));
+    }
+    const photosOf = async (tripId) => (await asPromise((await photoStore()).index('trip').getAll(tripId))).sort((a, b) => a.at - b.at);
+    const photoUrl = (x) => {
+      if (!photoUrls.has(x.id)) photoUrls.set(x.id, URL.createObjectURL(x.blob));
+      return photoUrls.get(x.id);
+    };
+
+    /* Verkleinern auf höchstens 1600 Pixel. Dabei verschwinden auch die GPS-Daten aus dem Bild. */
+    async function shrink(file) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.82));
+        if (!blob) throw new Error('bild');
+        return blob;
+      } finally { URL.revokeObjectURL(url); }
+    }
+
+    async function addPhotos(tripId, date, files) {
+      let unreadable = 0;
+      try {
+        let room = MAX_PHOTOS - (await photosOf(tripId)).filter((x) => x.date === date).length;
+        if (files.length > room) toast(`Pro Tag sind höchstens ${MAX_PHOTOS} Fotos möglich.`);
+        for (const file of files) {
+          if (room <= 0) break;
+          let blob;
+          try { blob = await shrink(file); } catch { unreadable++; continue; }
+          await asPromise((await photoStore('readwrite')).add({ id: uid(), trip: tripId, date, at: Date.now(), blob }));
+          room--;
+        }
+        if (unreadable) toast(unreadable === 1 ? 'Ein Foto konnte nicht gelesen werden.' : `${unreadable} Fotos konnten nicht gelesen werden.`);
+      } catch {
+        toast('Das Foto konnte nicht gespeichert werden, wahrscheinlich fehlt Speicherplatz. Deine Reisedaten sind davon nicht betroffen.');
+      }
+      paintPhotos();
+    }
+
+    /* Füllt alle Foto-Flächen der Seite und des Dialogs */
+    async function paintPhotos() {
+      const { trip } = route();
+      const boxes = document.querySelectorAll('[data-photos]');
+      if (!trip || !boxes.length) return;
+      let photos;
+      try { photos = await photosOf(trip.id); } catch { return; }
+      if (route().trip?.id !== trip.id) return;
+      document.querySelectorAll('[data-photos]').forEach((box) => {
+        const mine = photos.filter((x) => x.date === box.dataset.photos);
+        box.innerHTML = html`${mine.map((x, i) => html`<button type="button" data-action="photo-open" data-id="${x.id}" data-date="${x.date}" aria-label="Foto ${i + 1} öffnen"><img src="${photoUrl(x)}" alt=""></button>`)}`;
+        box.hidden = !mine.length;
+        const entry = box.closest('.diary-entry');
+        if (entry) entry.hidden = !mine.length && !entry.querySelector('.diary-text');
+      });
+    }
+
+    const diaryText = (t, d) => (t.diary.find((x) => x.date === d) || { text: '' }).text;
+    function setDiary(t, d, value) {
+      const entry = t.diary.find((x) => x.date === d);
+      if (entry) entry.text = value; else t.diary.push({ date: d, text: value });
+      if (!value.trim()) t.diary = t.diary.filter((x) => x.date !== d);
+      save();
+    }
+    const diaryPreview = (t, d) => html`<div class="diary-entry"${diaryText(t, d) ? '' : new Safe(' hidden')}>
+      ${diaryText(t, d) ? html`<p class="diary-text">${diaryText(t, d)}</p>` : ''}<div class="photos" data-photos="${d}" hidden></div></div>`;
+
+    let diaryDay = '';
+    function diaryDialog(t, d) {
+      openDialog({
+        title: `Tagebuch: ${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}`,
+        cancel: 'Fertig',
+        body: html`<label class="field"><span>Notizen</span><textarea id="diary-text" maxlength="5000" placeholder="Was war heute schön?">${diaryText(t, d)}</textarea><small>Wird beim Tippen gespeichert.</small></label>
+          <div class="photos" data-photos="${d}" hidden></div>
+          <label class="btn photo-add">${icon('camera')} Fotos hinzufügen<input type="file" id="photo-input" accept="image/*" multiple></label>
+          <p class="muted small">Fotos bleiben nur auf diesem Gerät. Sie stecken nicht in der Sicherung und werden beim Teilen nicht mitgeschickt. Behalte die Originale in deiner Galerie.</p>`
+      });
+      diaryDay = d;
+      paintPhotos();
+    }
+    async function photoDialog(t, id, d) {
+      const photo = (await photosOf(t.id)).find((x) => x.id === id);
+      if (!photo) return;
+      const name = `${slug(tripName(t))}-${photo.date}.jpg`;
+      const reopen = !!diaryDay;
+      openDialog({
+        title: fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }),
+        cancel: 'Schließen',
+        body: html`<img class="photo-big" src="${photoUrl(photo)}" alt="Foto vom ${fmtDate(d)}"><a class="btn" href="${photoUrl(photo)}" download="${name}" data-plain>${icon('download')} Foto speichern</a>`,
+        async onDelete() {
+          try {
+            await asPromise((await photoStore('readwrite')).delete(id));
+            paintPhotos();
+            toast('Foto gelöscht', async () => { try { await asPromise((await photoStore('readwrite')).add(photo)); } catch { /* bleibt gelöscht */ } paintPhotos(); });
+          } catch { toast('Das Foto konnte nicht gelöscht werden.'); }
+        }
+      });
+      if (reopen) diaryDay = d;
+    }
+
+    /* Fotos gelöschter Reisen erst nach 30 Tagen entfernen. Nie, wenn die Reisedaten nicht lesbar waren. */
+    async function cleanPhotos() {
+      if (storageProblem || readOnly || !window.indexedDB) return;
+      try {
+        const keys = await asPromise((await photoStore()).index('trip').getAll());
+        const known = new Set(state.trips.map((t) => t.id));
+        const gone = obj(JSON.parse(localStorage.getItem(PHOTO_KEY)));
+        const next = {};
+        for (const id of new Set(keys.map((x) => x.trip))) if (!known.has(id)) next[id] = number(gone[id]) || Date.now();
+        for (const x of keys) {
+          if (next[x.trip] && Date.now() - next[x.trip] > 30 * 864e5) await asPromise((await photoStore('readwrite')).delete(x.id));
+        }
+        localStorage.setItem(PHOTO_KEY, JSON.stringify(next));
+      } catch { /* beim nächsten Start erneut */ }
+    }
+
+    /* --- Reise als PDF (über den Druckdialog des Geräts) ------------------------- */
+    function pdfDialog(t) {
+      openDialog({
+        title: 'Reise als PDF',
+        cancel: 'Schließen',
+        submit: 'PDF erstellen',
+        body: html`<p>Übersicht, Buchungen, Tagesplan, Hotels und Notfall-Nummern sind immer dabei. Was soll noch hinein?</p>
+          <div class="choice">
+            ${[['codes', 'Buchungscodes und Policennummer', 'Nur für dich selbst, nicht zum Verschicken.'], ['tips', 'Merkliste', ''], ['packing', 'Packliste', ''], ['expenses', 'Ausgaben und Abrechnung', ''], ['diary', 'Tagebuch mit Fotos', '']]
+              .map(([k, label, info]) => html`<label class="tick"><input type="checkbox" name="${k}"${k === 'tips' ? new Safe(' checked') : ''}><span>${label}${info ? html`<br><span class="muted small">${info}</span>` : ''}</span></label>`)}
+          </div>
+          <p class="muted small">Es öffnet sich das Druckfenster deines Geräts. Wähle dort „Als PDF speichern“, auf dem iPhone im Teilen-Menü „In Dateien sichern“. Öffnet sich nichts, starte die App im Browser statt vom Startbildschirm.</p>`,
+        onSubmit(f) { closeDialog(); printTrip(t, f); }
+      });
+    }
+
+    async function printTrip(t, want) {
+      let photos = [];
+      if (want.diary) { try { photos = await photosOf(t.id); } catch { /* dann ohne Fotos */ } }
+      const row = (label, value) => (value ? html`<tr><th>${label}</th><td>${value}</td></tr>` : '');
+      const byStart = [...t.bookings].sort((a, b) => (a.start || '9').localeCompare(b.start || '9'));
+      const plan = (d) => [...bookingEvents(t, d).map((x) => ({ time: x.time, title: x.b.title, info: [x.label, x.way] })),
+        ...t.activities.filter((a) => a.date === d).map((a) => ({ time: a.time, title: a.title, info: [a.place, a.note] }))].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+      const outside = t.activities.filter((a) => a.date < t.start || a.date > t.end);
+      const shared = sharing(t) ? settle(t) : null;
+      const e = t.emergency;
+      const tr = t.transfer;
+      let box = $('#print');
+      if (!box) { box = document.createElement('div'); box.id = 'print'; document.body.append(box); }
+      box.innerHTML = html`
+        <header><h1>${tripName(t)}</h1><p>${t.title ? `${t.destination} · ` : ''}${fmtRange(t.start, t.end)}</p>${t.notes ? html`<p class="pre">${t.notes}</p>` : ''}</header>
+        ${byStart.length ? html`<section><h2>Buchungen</h2>${byStart.map((b) => {
+          const type = BOOKING_TYPES[b.type];
+          return html`<div class="p-block"><h3>${b.title} <small>${type.label}</small></h3><table>
+            ${row('Strecke', [b.from, b.to].filter(Boolean).join(' – '))}${row(type.start.replace(' (Ortszeit)', ''), b.start && fmtDateTime(b.start))}${row(type.end.replace(' (Ortszeit)', ''), b.end && fmtDateTime(b.end))}
+            ${row(type.address, b.address)}${want.codes ? row('Buchungscode', b.code) : ''}${row('Notiz', b.note)}</table></div>`;
+        })}</section>` : ''}
+        <section><h2>Tagesplan</h2>${tripDays(t).map((d) => {
+          const items = plan(d);
+          const text = want.diary ? diaryText(t, d) : '';
+          const mine = photos.filter((x) => x.date === d);
+          return html`<div class="p-day"><h3>${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+            ${items.length ? html`<table>${items.map((x) => html`<tr><th>${x.time}</th><td><b>${x.title}</b>${x.info.filter(Boolean).map((i) => html`<br>${i}`)}</td></tr>`)}</table>` : html`<p class="p-muted">Noch nichts geplant</p>`}
+            ${text ? html`<p class="pre p-diary">${text}</p>` : ''}
+            ${mine.length ? html`<div class="p-photos">${mine.map((x) => html`<img src="${photoUrl(x)}" alt="">`)}</div>` : ''}</div>`;
+        })}${outside.length ? html`<div class="p-day"><h3>Außerhalb des Zeitraums</h3><table>${outside.map((a) => html`<tr><th>${fmtDate(a.date)}</th><td><b>${a.title}</b>${a.place ? html`<br>${a.place}` : ''}</td></tr>`)}</table></div>` : ''}</section>
+        ${hotelCards(t).length ? html`<section><h2>Hotels</h2>${sortedHotels(t).map((h) => html`<div class="p-block"><h3>${h.name || 'Hotel'}</h3><table>${row('Adresse', h.address)}${row('Landessprache', h.localAddress)}${row('Telefon', h.phone)}</table></div>`)}</section>` : ''}
+        ${Object.values(tr).some(Boolean) ? html`<section class="p-block"><h2>Transfer vom Flughafen</h2><table>${row('Flughafen', [tr.airport, tr.terminal && `Terminal ${tr.terminal.replace(/^terminal\s*/i, '')}`].filter(Boolean).join(', '))}${row('Ankunft', tr.time && fmtDateTime(tr.time))}${row('Anbieter', tr.provider)}${want.codes ? row('Buchungscode', tr.code) : ''}${row('Notizen', tr.note)}</table></section>` : ''}
+        ${e.number || e.insuranceHotline || e.abroadHotline || (want.codes && e.policy) ? html`<section class="p-block"><h2>Notfall</h2><table>${row('Notruf vor Ort', e.number)}${row('Krankenversicherung', e.insuranceHotline)}${want.codes ? row('Policennummer', e.policy) : ''}${row('Auslands-Hotline', e.abroadHotline)}</table></section>` : ''}
+        ${want.tips && t.tips.length ? html`<section><h2>Merkliste</h2><table>${t.tips.map((x) => html`<tr><th>${TIP_CATS[x.category].label}</th><td><b>${x.name}</b>${[x.place, x.note].filter(Boolean).map((i) => html`<br>${i}`)}</td></tr>`)}</table></section>` : ''}
+        ${want.packing && t.packing.length ? html`<section><h2>Packliste</h2>${t.packing.map((c) => html`<div class="p-block"><h3>${c.name}</h3><p>${c.items.map((i) => `${i.done ? '☑' : '☐'}\u00a0${i.name}`).join('   ')}</p></div>`)}</section>` : ''}
+        ${want.expenses && t.expenses.length ? html`<section><h2>Ausgaben</h2><table>${[...t.expenses].sort((a, b) => a.date.localeCompare(b.date)).map((x) => html`<tr><th>${fmtDate(x.date)}</th><td>${x.title}${sharing(t) && x.paidBy ? ` (${personName(t, x.paidBy)})` : ''}</td><td class="p-sum">${money(inHome(t, x), t.homeCurrency)}</td></tr>`)}
+          <tr><th></th><td><b>Gesamt</b></td><td class="p-sum"><b>${money(spentOf(t), t.homeCurrency)}</b></td></tr></table>
+          ${shared && shared.debts.length ? html`<p>${shared.debts.map((d) => html`${personName(t, d.from)} zahlt ${money(d.amount, t.homeCurrency)} an ${personName(t, d.to)}.<br>`)}</p>` : ''}</section>` : ''}`;
+      await Promise.all([...box.querySelectorAll('img')].map((img) => img.decode().catch(() => {})));
+      const title = document.title;
+      document.title = `Reise ${tripName(t)}`;
+      window.addEventListener('afterprint', () => setTimeout(() => { document.title = title; }, 1500), { once: true });
+      window.print();
     }
 
     /* --- Backup & Teilen ------------------------------------------------------ */
@@ -2288,8 +2744,10 @@ ${JSON.stringify([example], null, 2)}`;
             <label class="tick"><input type="checkbox" name="codes"><span>Buchungscodes mitschicken<br><span class="muted small">Nur für dein eigenes Gerät einschalten. Mit Code und Nachname lassen sich viele Buchungen ändern.</span></span></label>
             <label class="tick"><input type="checkbox" name="expenses" checked><span>Budget, Ausgaben und Mitreisende mitschicken</span></label>
             <label class="tick"><input type="checkbox" name="personal"><span>Policennummer und Dokumenten-Links mitschicken<br><span class="muted small">Nur für dein eigenes Gerät einschalten, wenn darin persönliche Daten stehen.</span></span></label>
+            <label class="tick"><input type="checkbox" name="diary"><span>Tagebuch-Texte mitschicken</span></label>
           </div>
-          ${shareButtons('trip')}`
+          ${shareButtons('trip')}
+          <p class="cal-hint"><button type="button" class="btn" data-action="pdf">${icon('printer')} Lieber als PDF</button></p>`
       });
       dialog.dataset.trip = t.id;
     }
@@ -2300,7 +2758,8 @@ ${JSON.stringify([example], null, 2)}`;
       if (!form.elements.codes.checked) { t.bookings.forEach((b) => { b.code = ''; }); t.transfer.code = ''; }
       if (!form.elements.expenses.checked) { t.expenses = []; t.people = []; t.payments = []; t.budget = 0; }
       if (!form.elements.personal.checked) { t.docs = []; t.emergency.policy = ''; }
-      const omitted = ['codes', 'expenses', 'personal'].filter((k) => !form.elements[k].checked);
+      if (!form.elements.diary.checked) t.diary = [];
+      const omitted = ['codes', 'expenses', 'personal', 'diary'].filter((k) => !form.elements[k].checked);
       return exportData([t], 'trip', { omitted });
     }
 
@@ -2422,7 +2881,7 @@ ${JSON.stringify([example], null, 2)}`;
         body: html`
           <p>Deine Reisen liegen nur in diesem Browser. Werden die Browserdaten gelöscht, sind sie weg. Sichere sie deshalb ab und zu.</p>
           <p class="muted small">Letzte Sicherung: ${backupInfo().at ? new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric' }).format(backupInfo().at) : 'noch keine'}</p>
-          <div class="choice"><h3>Alles sichern</h3><p>${state.trips.length ? `${plural(state.trips.length, 'Reise', 'Reisen')} in einer Datei, zum Aufbewahren oder für dein anderes Gerät.` : 'Du hast noch keine Reisen.'}</p>${state.trips.length ? shareButtons('all') : ''}</div>
+          <div class="choice"><h3>Alles sichern</h3><p>${state.trips.length ? `${plural(state.trips.length, 'Reise', 'Reisen')} in einer Datei, zum Aufbewahren oder für dein anderes Gerät. Tagebuch-Fotos sind nicht dabei.` : 'Du hast noch keine Reisen.'}</p>${state.trips.length ? shareButtons('all') : ''}</div>
           <div class="choice"><h3>Datei importieren</h3><p>Eine einzelne Reise oder ein komplettes Backup.</p>
             <button type="button" class="btn" data-action="import">${icon('upload')} Datei auswählen</button></div>`
       });
@@ -2442,6 +2901,7 @@ ${JSON.stringify([example], null, 2)}`;
         t.docs = [...old.docs, ...t.docs.filter((d) => !byId(old.docs, d.id))];
         t.emergency.policy = t.emergency.policy || old.emergency.policy;
       }
+      if (omitted.includes('diary') && !t.diary.length) t.diary = old.diary;
       return t;
     }
 
@@ -2555,6 +3015,11 @@ ${JSON.stringify([example], null, 2)}`;
       'hotel-new': (_, t) => hotelForm(t),
       'hotel-edit': (el, t) => hotelForm(t, byId(hotelCards(t), el.dataset.id)),
       calendar: (_, t) => calendarDialog(t),
+      pdf: (_, t) => pdfDialog(t),
+      phrases: (_, t) => phrasesDialog(t),
+      speak: (el, t) => speak(t, Number(el.dataset.index)),
+      diary: (el, t) => diaryDialog(t, el.dataset.date),
+      'photo-open': (el, t) => { photoDialog(t, el.dataset.id, el.dataset.date).catch(() => toast('Das Foto konnte nicht geöffnet werden.')); },
       'calendar-send': (_, t) => { const data = calendarExport(t); if (data) share(data); },
       'calendar-download': (_, t) => { const data = calendarExport(t); if (data) download(data); },
       'take-flight'(el, t) {
@@ -2566,6 +3031,10 @@ ${JSON.stringify([example], null, 2)}`;
       'doc-edit': (el, t) => docForm(t, byId(t.docs, el.dataset.id)),
       'check-delete': (el, t) => removeWithUndo('Punkt entfernt', () => { t.checklist = t.checklist.filter((i) => i.id !== el.dataset.id); }),
       place(el, t) { chosenPlace[t.id] = el.dataset.place; render(); },
+      'must-load': (_, t) => { loadTours(t, { place: mustCity(t) }); },
+      'must-city': (el, t) => { mustChoice[t.id] = el.dataset.place; paintTours(); $(`#${el.id}`)?.focus(); },
+      'must-all': (_, t) => mustAll(t),
+      'must-add': (el, t) => mustAdd(t, el.dataset.name, el.dataset.date),
       'tours-load': (_, t) => { loadTours(t, currentSpot(t)); },
       'tour-plan': (el, t) => tourForm(t, el.dataset.id),
       'tip-new': (_, t) => tipForm(t),
@@ -2653,6 +3122,7 @@ ${JSON.stringify([example], null, 2)}`;
     document.addEventListener('input', (event) => {
       const path = event.target.dataset.bind;
       const t = route().trip;
+      if (t && event.target.id === 'diary-text') setDiary(t, diaryDay, event.target.value);
       if (t && event.target.id === 'tips-json') { jsonDraft[t.id] = event.target.value; $('#tips-error').hidden = true; }
       if (!path || !t) return;
       const [group, key] = path.split('.');
@@ -2668,6 +3138,13 @@ ${JSON.stringify([example], null, 2)}`;
       if (el.id === 'import-file') {
         if (el.files[0]) importFile(el.files[0]);
         el.value = '';
+      } else if (el.id === 'photo-input') {
+        addPhotos(t.id, diaryDay, [...el.files]);
+        el.value = '';
+      } else if (el.name === 'language' && $('#phrases')) {
+        t.language = el.value;
+        save();
+        $('#phrases').innerHTML = phrasesView(el.value);
       } else if (el.dataset.change === 'activity-toggle') {
         byId(t.activities, el.id.slice(2)).done = el.checked;
         commit();
@@ -2709,6 +3186,7 @@ ${JSON.stringify([example], null, 2)}`;
 
     load();
     render();
+    cleanPhotos();
     setInterval(tick, 1000);
 
     /* Offline-Betrieb und Schutz vor automatischem Löschen, wo der Browser es anbietet */
